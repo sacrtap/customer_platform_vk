@@ -1,8 +1,11 @@
 import api from './index'
 import { uploadDiscountAttachment } from './billing'
+import type { PendingApprover } from './billing'
 
 // 明细 Excel 上传复用 billing 的通用上传包装（POST /files/upload），不新建上传函数
 export { uploadDiscountAttachment }
+// 待审批人结构与结算单管理共用单一类型定义，避免两份漂移
+export type { PendingApprover }
 
 // ==================== 类型定义 ====================
 
@@ -24,20 +27,6 @@ export interface VrSettlementDiscountHistory {
   applied_at: string
   applied_by?: number | null
   applied_by_name?: string | null
-}
-
-export interface PendingApprover {
-  node: VrSettlementStatus | string
-  /** 节点中文名（客服主管审批/销售审批/减免审批/客户确认/重试扣款） */
-  label: string
-  /** customer_sales=绑定客户当前销售；permission_role=角色权限；none=无待办 */
-  assignee_type: 'customer_sales' | 'permission_role' | 'none'
-  user_id?: number | null
-  user_name?: string | null
-  /** 仅 customer_sales 节点有值：该销售是否具备本节点权限 */
-  has_permission?: boolean | null
-  /** 节点可能卡住的原因（未指定销售/销售缺权限），无问题时为 null */
-  warning?: string | null
 }
 
 export interface VrSettlement {

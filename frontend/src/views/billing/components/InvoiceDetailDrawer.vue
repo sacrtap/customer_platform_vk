@@ -20,9 +20,9 @@
         <div v-if="invoice.status !== 'cancelled'" class="flow-steps">
           <a-steps :current="flowStepIndex" size="small" :status="flowStepsStatus">
             <a-step title="创建" :description="invoice.created_by_name || undefined" />
-            <a-step title="运营确认" :description="invoice.ops_confirmed_name || undefined" />
-            <a-step title="销售确认" :description="invoice.sales_confirmed_name || undefined" />
-            <a-step title="客户确认" :description="invoice.customer_confirmed_name || undefined" />
+            <a-step title="运营确认" :description="stepDescription('ops')" />
+            <a-step title="销售确认" :description="stepDescription('sales')" />
+            <a-step title="客户确认" :description="stepDescription('customer')" />
             <!-- 客户确认后由后端自动扣款（confirm_invoice → _execute_deduction），
                  故「客户确认」与「结算」合并为一步；paid 为旧流程兼容态，同落此步 -->
             <a-step title="已结算" :description="flowSettledDescription || undefined" />
@@ -33,6 +33,12 @@
             <a-step title="已取消" :description="invoice.cancelled_name || undefined" />
           </a-steps>
         </div>
+
+        <!-- 待审批人缺失/缺权限：节点可能卡住，明确提示（与 VR 结算单详情一致） -->
+        <a-alert v-if="invoice.pending_approver?.warning" type="warning" class="approver-warning">
+          <template #title>审批节点提醒</template>
+          {{ invoice.pending_approver.warning }}
+        </a-alert>
 
         <a-descriptions :column="2" bordered size="small" class="detail-info">
           <a-descriptions-item label="客户名称">
@@ -489,6 +495,25 @@ const flowStepIndex = computed(() => {
   if (!props.invoice) return 1
   return STATUS_TO_STEP[props.invoice.status] ?? 1
 })
+
+// 步骤条描述：pending 节点显示「待谁确认」（实时取客户当前负责人），
+// 已确认显示确认人。客户确认步在减免审批阶段同样落此步（无独立步骤，与 VR 同口径）。
+const stepDescription = (node: 'ops' | 'sales' | 'customer'): string | undefined => {
+  const inv = props.invoice
+  if (!inv) return undefined
+  const approver = inv.pending_approver
+  if (node === 'ops') {
+    if (inv.status === 'pending_ops') return `待${approver?.user_name || '运营经理'}确认`
+    return inv.ops_confirmed_name || undefined
+  }
+  if (node === 'sales') {
+    if (inv.status === 'pending_sales') return `待${approver?.user_name || '销售经理'}确认`
+    return inv.sales_confirmed_name || undefined
+  }
+  if (inv.status === 'pending_discount_approval') return '待减免审批'
+  if (inv.status === 'pending_customer') return `待${approver?.user_name || '销售经理'}确认`
+  return inv.customer_confirmed_name || undefined
+}
 
 // customer_confirmed = 客户已确认但自动扣款失败/进行中：末步标红提示需重试扣款，
 // 避免误显示为「已结算完成」（当前仅 customer_confirmed 会走到这里，

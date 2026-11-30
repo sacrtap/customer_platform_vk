@@ -393,11 +393,6 @@ const flowSettledDescription = computed(() =>
   text-overflow: ellipsis;
 }
 
-/* 待审批人缺失/缺权限提醒 */
-.approver-warning {
-  margin: 8px 0 4px;
-}
-
 /* 备注说明（VR 结算单特有字段，多行文本） */
 .remark-text {
   white-space: pre-wrap;

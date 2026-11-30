@@ -15,7 +15,7 @@ from openpyxl.utils import get_column_letter
 from sanic.request import Request
 from sanic.response import file as response_file
 from sanic.response import json, raw
-from sqlalchemy import or_, select
+from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...cache.base import cache_service
@@ -30,6 +30,13 @@ from ...middleware.auth import (
 )
 from ...models.users import User
 from ...repository import InvoiceRepository, PricingRepository
+from ...services.approval_assignee import (
+    ApprovalNodeRule,
+    build_pending_approvers,
+    collect_assignee_ids,
+    load_permissions_map,
+    resolve_user_names,
+)
 from ...services.billing import InvoiceService
 from ...tasks.invoice_detail_generator import generate_invoice_detail
 from ...utils.audit_helpers import create_audit_entry
@@ -72,6 +79,68 @@ async def _ensure_invoice_scope(request: Request, invoice: Any) -> Any | None:
     ):
         return json({"code": ErrorCodes.FORBIDDEN, "message": "无权访问该结算单"}, status=403)
     return None
+
+
+# 当前节点 → 待审批人描述元数据（结算单管理）。
+# customer_ops / customer_sales：绑定客户当前 manager_id / sales_manager_id，
+#   无审批人快照——客户换人后刷新即由新负责人审批；
+# permission_role：仅按权限点判定，无指定人。
+# 「客户确认」展示口径对齐 VR（显示客户当前销售经理）；但实际校验是
+# billing:confirm + 客户负责人/管理员（_ensure_invoice_scope 放行 view_all），
+# 故未指定销售时不提示「无法流转」，避免误导。
+_INVOICE_APPROVAL_NODE_META: dict[str, ApprovalNodeRule] = {
+    "pending_ops": ApprovalNodeRule(
+        label="运营经理确认",
+        assignee_type="customer_ops",
+        permission="billing:ops_approve",
+    ),
+    "pending_sales": ApprovalNodeRule(
+        label="销售经理确认",
+        assignee_type="customer_sales",
+        permission="billing:sales_approve",
+    ),
+    "pending_discount_approval": ApprovalNodeRule(
+        label="减免审批",
+        assignee_type="permission_role",
+        permission="billing:discount_approve",
+    ),
+    "pending_customer": ApprovalNodeRule(
+        label="客户确认",
+        assignee_type="customer_sales",
+        permission="billing:confirm",
+        missing_warning="该客户未指定销售经理，将由运营负责人或管理员确认",
+    ),
+    "customer_confirmed": ApprovalNodeRule(
+        label="重试扣款",
+        assignee_type="customer_sales",
+        permission="billing:confirm",
+        missing_warning="该客户未指定销售经理，将由运营负责人或管理员重试扣款",
+    ),
+}
+
+_INVOICE_TERMINAL_NODE_LABELS = {"draft": "待提交", "completed": "已完成", "cancelled": "已取消"}
+
+
+async def _build_pending_approvers(
+    db: AsyncSession,
+    invoices: Sequence[Any],
+    names: dict[int, str] | None = None,
+) -> dict[int, dict[str, Any]]:
+    """按结算单当前状态解析「当前待审批人」（展示口径，与 VR 结算单共用规则引擎）。
+
+    names: 调用方已解析的 {user_id: 姓名}；为 None 时内部批量查询。
+    """
+    assignee_ids = collect_assignee_ids(invoices, _INVOICE_APPROVAL_NODE_META)
+    permissions_map = await load_permissions_map(db, assignee_ids)
+    if names is None:
+        names = await resolve_user_names(db, set(assignee_ids))
+    return build_pending_approvers(
+        invoices,
+        _INVOICE_APPROVAL_NODE_META,
+        _INVOICE_TERMINAL_NODE_LABELS,
+        permissions_map,
+        names,
+    )
 
 
 def _write_cell_text_safe(cell, value):
@@ -159,18 +228,18 @@ async def get_invoices(request: Request):
         mine_user_id=scope_user_id,
     )
 
-    # 销售经理姓名（列表列展示）：一次批量解析，避免 N+1
-    sales_manager_ids = {
-        i.customer.sales_manager_id for i in invoices if i.customer and i.customer.sales_manager_id
-    }
-    sales_manager_names: dict[int, str] = {}
-    if sales_manager_ids:
-        rows = await db.execute(
-            select(User.id, User.real_name, User.username).where(
-                User.id.in_(sales_manager_ids)  # pyright: ignore[reportArgumentType]
-            )
-        )
-        sales_manager_names = {row.id: row.real_name or row.username for row in rows}
+    # 客户负责人姓名（销售经理列 + 当前审批人列）：一次批量解析，避免 N+1
+    customer_manager_ids: set[int] = set()
+    for i in invoices:
+        if i.customer:
+            if i.customer.sales_manager_id:
+                customer_manager_ids.add(i.customer.sales_manager_id)
+            if i.customer.manager_id:
+                customer_manager_ids.add(i.customer.manager_id)
+    customer_manager_names = await resolve_user_names(db, customer_manager_ids)
+
+    # 当前节点待审批人（实时按客户当前运营/销售解析，变更后刷新即生效）
+    pending_approvers = await _build_pending_approvers(db, invoices, customer_manager_names)
 
     return json(
         {
@@ -192,11 +261,13 @@ async def get_invoices(request: Request):
                         "customer_sales_manager_id": i.customer.sales_manager_id
                         if i.customer
                         else None,
-                        "customer_sales_manager_name": sales_manager_names.get(
+                        "customer_sales_manager_name": customer_manager_names.get(
                             i.customer.sales_manager_id  # pyright: ignore[reportArgumentType]
                         )
                         if i.customer and i.customer.sales_manager_id
                         else None,
+                        # 当前节点待审批人（实时按客户当前运营/销售解析）
+                        "pending_approver": pending_approvers.get(i.id),
                         "period_start": i.period_start.isoformat() if i.period_start else None,  # pyright: ignore[reportGeneralTypeIssues]
                         "period_end": i.period_end.isoformat() if i.period_end else None,  # pyright: ignore[reportGeneralTypeIssues]
                         "total_amount": float(i.total_amount),  # pyright: ignore[reportArgumentType]
@@ -259,6 +330,10 @@ async def get_invoice(request: Request, invoice_id: int):
         invoice.completed_by,
         invoice.cancelled_by,
     }
+    # 客户当前负责人：详情「当前审批人」展示需要其姓名
+    if invoice.customer:
+        operator_ids.add(invoice.customer.manager_id)
+        operator_ids.add(invoice.customer.sales_manager_id)
     operator_ids.discard(None)
 
     # 查询减免历史记录
@@ -287,6 +362,9 @@ async def get_invoice(request: Request, invoice_id: int):
 
     def resolve_name(uid):
         return operator_names.get(uid) if uid else None
+
+    # 当前节点待审批人（实时按客户当前运营/销售解析，变更后重开详情即生效）
+    pending_approvers = await _build_pending_approvers(db, [invoice], operator_names)
 
     # 冻结快照组装（F4）：直接读 InvoiceItem + PricingRule，不再实时重算
     # calculate_items_from_rules —— 详情数字必须与生成时的冻结快照一致
@@ -392,6 +470,7 @@ async def get_invoice(request: Request, invoice_id: int):
                 "customer_sales_manager_id": invoice.customer.sales_manager_id
                 if invoice.customer
                 else None,
+                "pending_approver": pending_approvers.get(invoice.id),
                 "period_start": invoice.period_start.isoformat() if invoice.period_start else None,  # pyright: ignore[reportGeneralTypeIssues]
                 "period_end": invoice.period_end.isoformat() if invoice.period_end else None,  # pyright: ignore[reportGeneralTypeIssues]
                 "total_amount": float(invoice.total_amount),  # pyright: ignore[reportArgumentType]
