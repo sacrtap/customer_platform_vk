@@ -19,7 +19,7 @@ from ...middleware.auth import (
     require_permission,
 )
 from ...models.customers import Customer
-from ...models.users import User
+from ...models.users import Permission, Role, User, role_permissions, user_roles
 from ...models.vr_settlement import VrSettlementStatus
 from ...services.vr_settlement import VrSettlementService
 from ...utils.audit_helpers import create_audit_entry
@@ -75,6 +75,133 @@ async def _resolve_operator_names(db: AsyncSession, user_ids: set[int | None]) -
     return {row.id: row.real_name or row.username for row in result}
 
 
+# 当前节点 → 待审批人描述元数据。
+# customer_sales：绑定客户当前 sales_manager_id（变更即时生效，无快照）；
+# permission_role：仅按权限点判定，无指定人。
+_VR_APPROVAL_NODE_META: dict[str, dict[str, str]] = {
+    "pending_cs_supervisor": {
+        "label": "客服主管审批",
+        "assignee_type": "permission_role",
+        "permission": "vr_settlement:cs_approve",
+    },
+    "pending_sales": {
+        "label": "销售审批",
+        "assignee_type": "customer_sales",
+        "permission": "vr_settlement:sales_approve",
+    },
+    "pending_discount_approval": {
+        "label": "减免审批",
+        "assignee_type": "permission_role",
+        "permission": "billing:discount_approve",
+    },
+    "pending_customer": {
+        "label": "客户确认",
+        "assignee_type": "customer_sales",
+        "permission": "vr_settlement:confirm",
+    },
+    "customer_confirmed": {
+        "label": "重试扣款",
+        "assignee_type": "customer_sales",
+        "permission": "vr_settlement:confirm",
+    },
+}
+
+_VR_TERMINAL_NODE_LABELS = {"draft": "待提交", "completed": "已完成", "cancelled": "已取消"}
+
+
+async def _load_permissions_map(db: AsyncSession, user_ids: set[int]) -> dict[int, set[str]]:
+    """批量查询用户权限码（一次 JOIN，避免列表 N+1）。
+
+    不读权限缓存：待审批人展示需要尽量反映最新的角色授权状态。
+    """
+    if not user_ids:
+        return {}
+    stmt = (
+        select(User.id, Permission.code)
+        .select_from(User)
+        .join(user_roles, User.id == user_roles.c.user_id)
+        .join(Role, Role.id == user_roles.c.role_id)
+        .join(role_permissions, Role.id == role_permissions.c.role_id)
+        .join(Permission, Permission.id == role_permissions.c.permission_id)
+        .where(User.id.in_(user_ids), User.deleted_at.is_(None))
+    )
+    result = await db.execute(stmt)
+    permissions_map: dict[int, set[str]] = {uid: set() for uid in user_ids}
+    for user_id, code in result:
+        permissions_map[user_id].add(code)
+    return permissions_map
+
+
+async def _build_pending_approvers(
+    db: AsyncSession,
+    settlements: list[Any],
+    names: dict[int, str] | None = None,
+) -> dict[int, dict[str, Any]]:
+    """按结算单当前状态解析“当前待审批人”（展示口径）。
+
+    - 销售/客户确认节点：取客户当前 sales_manager_id，变更后立即反映新销售；
+    - 客服主管/减免节点：角色权限节点，无指定人；
+    - 同时给出 has_permission / warning，供前端标记“节点可能卡住”。
+
+    names: 调用方已解析的 {user_id: 姓名}；为 None 时内部批量查询。
+    """
+    sales_user_ids: set[int] = set()
+    for settlement in settlements:
+        meta = _VR_APPROVAL_NODE_META.get(settlement.status)
+        if meta and meta["assignee_type"] == "customer_sales" and settlement.customer:
+            sales_manager_id = settlement.customer.sales_manager_id
+            if sales_manager_id:
+                sales_user_ids.add(sales_manager_id)
+
+    permissions_map = await _load_permissions_map(db, sales_user_ids)
+    if names is None:
+        names = await _resolve_operator_names(db, set(sales_user_ids))
+
+    result: dict[int, dict[str, Any]] = {}
+    for settlement in settlements:
+        meta = _VR_APPROVAL_NODE_META.get(settlement.status)
+        if not meta:
+            result[settlement.id] = {
+                "node": settlement.status,
+                "label": _VR_TERMINAL_NODE_LABELS.get(settlement.status) or "无待办",
+                "assignee_type": "none",
+                "user_id": None,
+                "user_name": None,
+                "has_permission": None,
+                "warning": None,
+            }
+            continue
+
+        payload: dict[str, Any] = {
+            "node": settlement.status,
+            "label": meta["label"],
+            "assignee_type": meta["assignee_type"],
+            "user_id": None,
+            "user_name": None,
+            "has_permission": None,
+            "warning": None,
+        }
+
+        if meta["assignee_type"] == "customer_sales":
+            sales_manager_id = settlement.customer.sales_manager_id if settlement.customer else None
+            if not sales_manager_id:
+                payload["warning"] = "该客户未指定销售经理，节点无法流转"
+            else:
+                payload["user_id"] = sales_manager_id
+                payload["user_name"] = names.get(sales_manager_id)
+                has_permission = meta["permission"] in permissions_map.get(sales_manager_id, set())
+                payload["has_permission"] = has_permission
+                if not has_permission:
+                    payload["warning"] = (
+                        f"{payload['user_name'] or '该客户销售经理'} 缺少 "
+                        f"{meta['permission']} 权限，节点可能无法流转"
+                    )
+
+        result[settlement.id] = payload
+
+    return result
+
+
 @billing_bp.get("/vr-settlements")
 @auth_required
 @require_permission("vr_settlement:view")
@@ -128,6 +255,7 @@ async def get_vr_settlements(request: Request):
     sales_manager_names = await _resolve_operator_names(
         db, {s.customer.sales_manager_id if s.customer else None for s in settlements}
     )
+    pending_approvers = await _build_pending_approvers(db, settlements, sales_manager_names)
 
     return json(
         {
@@ -150,6 +278,8 @@ async def get_vr_settlements(request: Request):
                         )
                         if s.customer and s.customer.sales_manager_id
                         else None,
+                        # 当前节点待审批人（实时按客户当前销售解析）
+                        "pending_approver": pending_approvers.get(s.id),
                         "period_start": s.period_start.isoformat() if s.period_start else None,  # pyright: ignore[reportGeneralTypeIssues]
                         "period_end": s.period_end.isoformat() if s.period_end else None,  # pyright: ignore[reportGeneralTypeIssues]
                         "total_amount": float(s.total_amount),  # pyright: ignore[reportArgumentType]
@@ -208,6 +338,7 @@ async def get_vr_settlement(request: Request, settlement_id: int):
             operator_ids.add(dh.applied_by)
 
     operator_names = await _resolve_operator_names(db, operator_ids)
+    pending_approvers = await _build_pending_approvers(db, [settlement])
 
     def resolve_name(uid):
         return operator_names.get(uid) if uid else None
@@ -227,6 +358,7 @@ async def get_vr_settlement(request: Request, settlement_id: int):
                 "customer_sales_manager_id": settlement.customer.sales_manager_id
                 if settlement.customer
                 else None,
+                "pending_approver": pending_approvers.get(settlement.id),
                 "period_start": settlement.period_start.isoformat()  # pyright: ignore[reportGeneralTypeIssues]
                 if settlement.period_start
                 else None,
@@ -429,7 +561,18 @@ async def submit_vr_settlement(request: Request, settlement_id: int):
         auto_commit=True,
     )
 
-    return json({"code": 0, "message": message})
+    # 提交后即将进入销售审批：销售经理缺少审批权限时返回 warning（不阻断提交）
+    warning = None
+    customer = settlement_before.customer
+    sales_manager_id = customer.sales_manager_id if customer else None
+    if sales_manager_id:
+        permissions_map = await _load_permissions_map(db, {sales_manager_id})
+        if "vr_settlement:sales_approve" not in permissions_map.get(sales_manager_id, set()):
+            warning = "客户当前销售经理缺少销售审批权限，销售审批节点可能无法流转"
+    else:
+        warning = "该客户未指定销售经理，销售审批节点将无法流转"
+
+    return json({"code": 0, "message": message, "data": {"warning": warning}})
 
 
 @billing_bp.post("/vr-settlements/<settlement_id:int>/confirm-cs")

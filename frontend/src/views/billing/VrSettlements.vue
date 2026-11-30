@@ -44,7 +44,7 @@
         :pagination="paginationConfig"
         :row-key="'id'"
         :row-class="'row-clickable'"
-        :scroll="{ x: 1574 }"
+        :scroll="{ x: 1706 }"
         :storage-key="STORAGE_KEY"
         @page-change="onPageChange"
         @page-size-change="onPageSizeChange"
@@ -63,6 +63,19 @@
 
         <template #customer_sales_manager_name="{ record }">
           <span>{{ (record as VrSettlement).customer_sales_manager_name || '-' }}</span>
+        </template>
+
+        <template #pending_approver="{ record }">
+          <span
+            class="pending-approver"
+            :class="{ 'has-warning': pendingApproverWarning(record as VrSettlement) }"
+            :title="pendingApproverWarning(record as VrSettlement) || undefined"
+          >
+            {{ pendingApproverText(record as VrSettlement) }}
+            <span v-if="pendingApproverWarning(record as VrSettlement)" class="warning-mark"
+              >!</span
+            >
+          </span>
         </template>
 
         <template #period="{ record }">
@@ -345,6 +358,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { Modal } from '@arco-design/web-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import DataTable, { type DataTableColumn } from '@/components/DataTable.vue'
@@ -368,6 +382,27 @@ import RollbackModal from './components/RollbackModal.vue'
 const userStore = useUserStore()
 const can = (p: string) => userStore.hasPermission(p)
 const currentUserId = computed(() => userStore.userInfo?.id)
+const route = useRoute()
+
+// ===== 当前节点待审批人（后端按客户当前销售/角色权限实时解析）=====
+// 变更客户销售经理后，刷新列表即显示新销售；不再使用本地快照。
+// 角色节点用短文案，避免 132px 列宽截断；完整节点名由列 tooltip 呈现。
+const ROLE_APPROVER_LABELS: Record<string, string> = {
+  客服主管审批: '客服主管（角色）',
+  减免审批: '减免审批（角色）',
+}
+
+const pendingApproverText = (record: VrSettlement): string => {
+  const approver = record.pending_approver
+  if (!approver || approver.assignee_type === 'none') return '-'
+  if (approver.assignee_type === 'permission_role') {
+    return ROLE_APPROVER_LABELS[approver.label] || approver.label
+  }
+  return approver.user_name || '未指定销售'
+}
+
+const pendingApproverWarning = (record: VrSettlement): string =>
+  record.pending_approver?.warning || ''
 
 // ===== 经理身份校验：仅该客户指定的销售可点击「销售审批」「客户确认」=====
 // 超级管理员若非该客户指定销售，同样不可操作（与后端校验保持一致）
@@ -439,6 +474,13 @@ const columnDefs: ColumnDef[] = [
     key: 'customer_sales_manager_name',
     title: '销售经理',
     width: 90,
+    ellipsis: true,
+    tooltip: true,
+  },
+  {
+    key: 'pending_approver',
+    title: '当前审批人',
+    width: 132,
     ellipsis: true,
     tooltip: true,
   },
@@ -647,7 +689,11 @@ const handleSingleAction = async (
   })
 }
 
-// 初始化
+// 初始化：支持首页待办跳转（?status=pending_sales 等）时直接过滤
+const initialStatus = route.query.status
+if (typeof initialStatus === 'string' && initialStatus) {
+  filters.status = initialStatus
+}
 loadVrSettlements()
 
 // 支持 URL query highlight 参数自动打开结算单详情
@@ -743,6 +789,24 @@ onMounted(async () => {
   font-weight: 600;
   font-size: 13px;
   white-space: nowrap;
+}
+
+/* 当前审批人：缺权限/未指定销售时高亮提示 */
+.pending-approver.has-warning {
+  color: var(--red);
+  font-weight: 600;
+}
+.pending-approver .warning-mark {
+  display: inline-block;
+  min-width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--red);
+  color: white;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
 }
 
 /* 客户名称 */
