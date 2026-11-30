@@ -1171,6 +1171,44 @@ class TestGetDashboardTodos:
         assert sales_item["count"] == 5
         assert sales_item["priority"] == "high"
 
+    async def test_todos_with_vr_items(self, analytics_service):
+        """含 VR 待客服主管/销售/减免审批项"""
+        service, mock_db = analytics_service
+
+        def make_count(value):
+            return make_mock_execute_result([], scalar_value=value)
+
+        overdue_row = MagicMock(count=0, amount=None)
+        due_soon_row = MagicMock(count=0, amount=None)
+
+        mock_db.execute.side_effect = [
+            make_count(0),  # 低余额
+            make_mock_execute_result([overdue_row]),  # 逾期
+            make_mock_execute_result([due_soon_row]),  # 临期
+            make_count(0),  # 流失风险
+            make_count(2),  # VR 待客服主管
+            make_count(3),  # VR 待销售
+            make_count(1),  # VR 待减免
+        ]
+
+        result = await service.get_dashboard_todos(
+            mine_user_id=2,
+            include_vr_cs_pending=True,
+            include_vr_sales_pending=True,
+            include_vr_discount_pending=True,
+            current_user_id=2,
+        )
+
+        by_id = {t["id"]: t for t in result}
+        assert by_id["vr_pending_cs"]["count"] == 2
+        assert by_id["vr_pending_sales"]["count"] == 3
+        assert (
+            by_id["vr_pending_sales"]["action_url"]
+            == "/billing/vr-settlements?status=pending_sales"
+        )
+        assert by_id["vr_pending_discount"]["count"] == 1
+        assert by_id["vr_pending_discount"]["priority"] == "high"
+
 
 # ==================== 边缘情况测试 ====================
 

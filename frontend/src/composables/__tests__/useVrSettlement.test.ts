@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { Message } from '@arco-design/web-vue'
 import { useVrSettlement } from '../useVrSettlement'
 
 // Mock API modules
@@ -163,6 +164,20 @@ describe('useVrSettlement - 动作方法', () => {
     const { doSubmit } = useVrSettlement()
     await doSubmit(11)
     expect(mockSubmitVrSettlement).toHaveBeenCalledWith(11)
+  })
+
+  it('doSubmit 返回 warning 时提示销售经理缺权限', async () => {
+    mockSubmitVrSettlement.mockResolvedValue({
+      data: { warning: '客户当前销售经理缺少销售审批权限' },
+    })
+    const { doSubmit } = useVrSettlement()
+    await doSubmit(11)
+    expect(Message.warning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: '客户当前销售经理缺少销售审批权限',
+        duration: 6000,
+      })
+    )
   })
 
   it('doConfirmCs 调用 confirmCsSupervisor', async () => {

@@ -3083,11 +3083,20 @@ class AnalyticsService:
         mine_user_id: Optional[int] = None,
         include_ops_pending: bool = False,
         include_sales_pending: bool = False,
+        include_vr_cs_pending: bool = False,
+        include_vr_sales_pending: bool = False,
+        include_vr_discount_pending: bool = False,
+        current_user_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """聚合仪表盘待办（行动中心）
 
         全部按 mine_user_id scope 过滤；「待我处理结算单」仅在调用方持有对应
         审批权限时聚合（ops→pending_ops 第一步、sales→pending_sales 第二步）。
+
+        VR 结算单待办：
+        - 客服主管/减免节点按权限 + 数据范围聚合；
+        - 销售节点只统计 current_user_id 作为客户当前销售经理的单据
+          （身份校验在审批接口实时执行，变更销售经理后待办随之切换）。
 
         Returns:
             [{id, title, count, amount, urgency, priority, action_url, due}]
@@ -3311,6 +3320,81 @@ class AnalyticsService:
                     int(sales_count),
                     7,
                     "/billing/invoices?status=pending_sales",
+                )
+            )
+
+        # 6) VR 结算单待办：按当前节点 + 身份/权限聚合
+        from ..models.vr_settlement import VrSettlement
+
+        if include_vr_cs_pending:
+            vr_cs_stmt = (
+                select(func.count(VrSettlement.id))
+                .select_from(Customer)
+                .join(VrSettlement, Customer.id == VrSettlement.customer_id)
+                .where(
+                    Customer.deleted_at.is_(None),
+                    VrSettlement.deleted_at.is_(None),
+                    VrSettlement.status == "pending_cs_supervisor",
+                )
+            )
+            if scope_conds:
+                vr_cs_stmt = vr_cs_stmt.where(and_(*scope_conds))
+            vr_cs_count = (await self.db.execute(vr_cs_stmt)).scalar() or 0
+            todos.append(
+                _todo(
+                    "vr_pending_cs",
+                    "待客服主管审批(VR)",
+                    int(vr_cs_count),
+                    7,
+                    "/billing/vr-settlements?status=pending_cs_supervisor",
+                )
+            )
+
+        if include_vr_sales_pending and current_user_id is not None:
+            # 销售节点身份校验 = 客户当前 sales_manager_id：变更后待办随之切换
+            vr_sales_stmt = (
+                select(func.count(VrSettlement.id))
+                .select_from(Customer)
+                .join(VrSettlement, Customer.id == VrSettlement.customer_id)
+                .where(
+                    Customer.deleted_at.is_(None),
+                    VrSettlement.deleted_at.is_(None),
+                    VrSettlement.status == "pending_sales",
+                    Customer.sales_manager_id == current_user_id,
+                )
+            )
+            vr_sales_count = (await self.db.execute(vr_sales_stmt)).scalar() or 0
+            todos.append(
+                _todo(
+                    "vr_pending_sales",
+                    "待销售审批(VR)",
+                    int(vr_sales_count),
+                    7,
+                    "/billing/vr-settlements?status=pending_sales",
+                )
+            )
+
+        if include_vr_discount_pending:
+            vr_discount_stmt = (
+                select(func.count(VrSettlement.id))
+                .select_from(Customer)
+                .join(VrSettlement, Customer.id == VrSettlement.customer_id)
+                .where(
+                    Customer.deleted_at.is_(None),
+                    VrSettlement.deleted_at.is_(None),
+                    VrSettlement.status == "pending_discount_approval",
+                )
+            )
+            if scope_conds:
+                vr_discount_stmt = vr_discount_stmt.where(and_(*scope_conds))
+            vr_discount_count = (await self.db.execute(vr_discount_stmt)).scalar() or 0
+            todos.append(
+                _todo(
+                    "vr_pending_discount",
+                    "待减免审批(VR)",
+                    int(vr_discount_count),
+                    7,
+                    "/billing/vr-settlements?status=pending_discount_approval",
                 )
             )
 

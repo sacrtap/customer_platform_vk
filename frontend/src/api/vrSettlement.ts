@@ -26,6 +26,20 @@ export interface VrSettlementDiscountHistory {
   applied_by_name?: string | null
 }
 
+export interface PendingApprover {
+  node: VrSettlementStatus | string
+  /** 节点中文名（客服主管审批/销售审批/减免审批/客户确认/重试扣款） */
+  label: string
+  /** customer_sales=绑定客户当前销售；permission_role=角色权限；none=无待办 */
+  assignee_type: 'customer_sales' | 'permission_role' | 'none'
+  user_id?: number | null
+  user_name?: string | null
+  /** 仅 customer_sales 节点有值：该销售是否具备本节点权限 */
+  has_permission?: boolean | null
+  /** 节点可能卡住的原因（未指定销售/销售缺权限），无问题时为 null */
+  warning?: string | null
+}
+
 export interface VrSettlement {
   id: number
   settlement_no: string
@@ -37,6 +51,8 @@ export interface VrSettlement {
   customer_sales_manager_id?: number | null
   /** 客户指定的销售经理姓名（列表「销售经理」列展示） */
   customer_sales_manager_name?: string | null
+  /** 当前节点待审批人（后端实时按客户当前销售/角色权限解析） */
+  pending_approver?: PendingApprover | null
   period_start: string
   period_end: string
   total_amount: number

@@ -21,15 +21,9 @@
         <div v-if="settlement.status !== 'cancelled'" class="flow-steps">
           <a-steps :current="flowStepIndex" size="small" :status="flowStepsStatus">
             <a-step title="创建" :description="settlement.created_by_name || undefined" />
-            <a-step
-              title="客服主管审批"
-              :description="settlement.cs_supervisor_confirmed_name || undefined"
-            />
-            <a-step title="销售审批" :description="settlement.sales_confirmed_name || undefined" />
-            <a-step
-              title="客户确认"
-              :description="settlement.customer_confirmed_name || undefined"
-            />
+            <a-step title="客服主管审批" :description="stepDescription('cs')" />
+            <a-step title="销售审批" :description="stepDescription('sales')" />
+            <a-step title="客户确认" :description="stepDescription('customer')" />
             <!-- 客户确认后由后端自动扣款（confirm_customer → _execute_deduction），
                  成功即 completed，故「客户确认」与「结算」合并为末步「已完成」；
                  减免审批节点无独立步骤，与 Invoice 同口径（同落「客户确认」前一步） -->
@@ -41,6 +35,16 @@
             <a-step title="已取消" :description="settlement.cancelled_name || undefined" />
           </a-steps>
         </div>
+
+        <!-- 待审批人缺失/缺权限：节点可能卡住，明确提示 -->
+        <a-alert
+          v-if="settlement.pending_approver?.warning"
+          type="warning"
+          class="approver-warning"
+        >
+          <template #title>审批节点提醒</template>
+          {{ settlement.pending_approver.warning }}
+        </a-alert>
 
         <a-descriptions :column="2" bordered size="small" class="detail-info">
           <a-descriptions-item label="客户名称">
@@ -341,6 +345,27 @@ const flowStepIndex = computed(() => {
   return STATUS_TO_STEP[props.settlement.status] ?? 1
 })
 
+// 步骤条描述：pending 节点显示“待谁审批”（实时取客户当前销售），已确认显示确认人
+const stepDescription = (node: 'cs' | 'sales' | 'customer'): string | undefined => {
+  const s = props.settlement
+  if (!s) return undefined
+  const approver = s.pending_approver
+  if (node === 'cs') {
+    if (s.status === 'pending_cs_supervisor') return '待审批（客服主管）'
+    return s.cs_supervisor_confirmed_name || undefined
+  }
+  if (node === 'sales') {
+    if (s.status === 'pending_sales') {
+      return `待${approver?.user_name || '销售经理'}审批`
+    }
+    return s.sales_confirmed_name || undefined
+  }
+  if (s.status === 'pending_customer') {
+    return `待${approver?.user_name || '销售'}确认`
+  }
+  return s.customer_confirmed_name || undefined
+}
+
 const flowStepsStatus = computed(() =>
   props.settlement?.status === 'customer_confirmed' ? 'error' : 'process'
 )
@@ -366,6 +391,11 @@ const flowSettledDescription = computed(() =>
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* 待审批人缺失/缺权限提醒 */
+.approver-warning {
+  margin: 8px 0 4px;
 }
 
 /* 备注说明（VR 结算单特有字段，多行文本） */

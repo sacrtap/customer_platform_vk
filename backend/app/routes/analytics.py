@@ -1079,10 +1079,15 @@ async def get_dashboard_todos(request: Request):
         await permission_cache.set_permissions(user_id, user_permissions)  # pyright: ignore[reportArgumentType]
     include_ops_pending = "billing:ops_approve" in user_permissions  # pyright: ignore[reportOperatorIssue]
     include_sales_pending = "billing:sales_approve" in user_permissions  # pyright: ignore[reportOperatorIssue]
+    include_vr_cs_pending = "vr_settlement:cs_approve" in user_permissions  # pyright: ignore[reportOperatorIssue]
+    include_vr_sales_pending = "vr_settlement:sales_approve" in user_permissions  # pyright: ignore[reportOperatorIssue]
+    include_vr_discount_pending = "billing:discount_approve" in user_permissions  # pyright: ignore[reportOperatorIssue]
 
     cache_key = (
-        f"todos:v1:scope:{scope_user_id or 'all'}:ops:{int(include_ops_pending)}"
-        f":sales:{int(include_sales_pending)}"
+        f"todos:v2:scope:{scope_user_id or 'all'}:uid:{user_id}"
+        f":ops:{int(include_ops_pending)}:sales:{int(include_sales_pending)}"
+        f":vrcs:{int(include_vr_cs_pending)}:vrsales:{int(include_vr_sales_pending)}"
+        f":vrdisc:{int(include_vr_discount_pending)}"
     )
     cached = await cache_service.get("analytics_dashboard_todos", cache_key)
     if cached is not None:
@@ -1095,6 +1100,10 @@ async def get_dashboard_todos(request: Request):
         mine_user_id=scope_user_id,
         include_ops_pending=include_ops_pending,
         include_sales_pending=include_sales_pending,
+        include_vr_cs_pending=include_vr_cs_pending,
+        include_vr_sales_pending=include_vr_sales_pending,
+        include_vr_discount_pending=include_vr_discount_pending,
+        current_user_id=user_id,
     )
 
     await cache_service.set("analytics_dashboard_todos", todos, cache_key, ttl=60)

@@ -139,8 +139,12 @@ export function useVrSettlement() {
 
   const doSubmit = async (id: number) => {
     try {
-      await submitVrSettlement(id)
+      const res = await submitVrSettlement(id)
       Message.success('提交成功')
+      const warning: unknown = res.data?.warning
+      if (typeof warning === 'string' && warning) {
+        Message.warning({ content: warning, duration: 6000 })
+      }
       loadVrSettlements()
     } catch (err) {
       Message.error(errorMessage(err, '提交失败'))
