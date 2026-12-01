@@ -320,25 +320,26 @@ export interface PendingApprover {
 }
 
 export interface InvoiceItem {
-  id?: number
-  device_type?: string
-  layer_type?: string
+  id?: number | null
+  /** 包年明细无设备/楼层概念，后端返回 null（DB 列可空） */
+  device_type?: string | null
+  layer_type?: string | null
   quantity: number
   unit_price: number
-  subtotal?: number
-  additional_floor_price?: number
-  multi_floor_pricing_type?: 'unified' | 'incremental'
-  order_count?: number
-  pricing_rule_id?: number
-  pricing_type?: 'fixed' | 'tiered' | 'package'
-  package_type?: 'unlimited' | 'limited'
-  base_fee?: number
-  limit_count?: number
-  over_limit_quantity?: number
-  over_limit_unit_price?: number
-  over_limit_cost?: number
-  usage_cost?: number
-  period_days?: number
+  subtotal?: number | null
+  additional_floor_price?: number | null
+  multi_floor_pricing_type?: 'unified' | 'incremental' | null
+  order_count?: number | null
+  pricing_rule_id?: number | null
+  pricing_type?: 'fixed' | 'tiered' | 'package' | null
+  package_type?: 'unlimited' | 'limited' | null
+  base_fee?: number | null
+  limit_count?: number | null
+  over_limit_quantity?: number | null
+  over_limit_unit_price?: number | null
+  over_limit_cost?: number | null
+  usage_cost?: number | null
+  period_days?: number | null
   tiers?: unknown
 }
 
@@ -362,6 +363,10 @@ export interface Invoice {
   discount_reason?: string
   discount_attachment?: string
   final_amount: number
+  /** 本次客户确认将从余额扣减的金额（包年段不扣余额；0 表示确认即完成） */
+  deductible_amount?: number
+  /** 不扣余额的包年段金额（详情接口返回） */
+  package_excluded_amount?: number
   status:
     | 'draft'
     | 'pending_ops'

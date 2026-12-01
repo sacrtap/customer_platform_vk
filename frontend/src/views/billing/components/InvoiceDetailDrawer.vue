@@ -111,6 +111,13 @@
           <a-descriptions-item label="最终结算金额">
             <span class="amount-final">{{ formatCurrency(invoice.final_amount) }}</span>
           </a-descriptions-item>
+          <!-- 包年段只作应收凭据、不扣余额：展示实扣金额，避免把 final_amount 误认为扣款额 -->
+          <a-descriptions-item v-if="(invoice.package_excluded_amount ?? 0) > 0" label="本次实扣">
+            <span class="amount-final">{{ formatCurrency(invoice.deductible_amount ?? 0) }}</span>
+            <span class="amount-hint"
+              >包年段 {{ formatCurrency(invoice.package_excluded_amount) }} 不扣余额</span
+            >
+          </a-descriptions-item>
           <a-descriptions-item v-if="invoice.detail_file_status" label="明细文件">
             <div class="detail-file-section">
               <span v-if="invoice.detail_file_status === 'completed'" class="file-status completed"
@@ -566,6 +573,12 @@ const handleRegenerate = async () => {
 <style scoped>
 /* 抽屉级公共样式与 VR 结算单详情共用单一来源，避免两份定义漂移 */
 @import '@/styles/detail-drawer.css';
+
+.amount-hint {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--muted, #86909c);
+}
 
 .flow-steps :deep(.arco-steps) {
   padding: 4px 0;
