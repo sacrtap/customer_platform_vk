@@ -203,6 +203,17 @@ async def get_invoices(request: Request):
     sales_manager_id = (
         int(request.args.get("sales_manager_id")) if request.args.get("sales_manager_id") else None
     )
+    # 月份筛选：语义为「周期开始日所在 CST 自然月」，只接受 YYYY-MM
+    period_month_raw = (request.args.get("period_month") or "").strip()
+    period_month = None
+    if period_month_raw:
+        try:
+            period_month = date.fromisoformat(f"{period_month_raw}-01")
+        except ValueError:
+            return json(
+                {"code": ErrorCodes.BAD_REQUEST, "message": "月份格式错误，应为 YYYY-MM"},
+                status=400,
+            )
     page = int(request.args.get("page", 1))
     page_size = int(request.args.get("page_size", 20))
 
@@ -219,6 +230,7 @@ async def get_invoices(request: Request):
         customer_id=customer_id,
         keyword=keyword,
         status=status,
+        period_month=period_month,
         page=page,
         page_size=page_size,
         sort_by=sort_by,
@@ -2017,44 +2029,44 @@ async def export_invoices(request: Request):
     """
     导出结算单为 Excel 文件
 
-    查询参数:
+    查询参数（与列表接口同一口径，共用服务层筛选条件）:
     - customer_id: 客户 ID（可选）
+    - keyword: 客户名称模糊搜索（可选）
     - status: 结算单状态（可选）
-    - start_date: 开始日期（可选，格式：YYYY-MM-DD）
-    - end_date: 结束日期（可选，格式：YYYY-MM-DD）
+    - period_month: 周期开始日所在月份 YYYY-MM（可选）
+    - industry_type / erp_system / manager_id / sales_manager_id（可选）
 
     响应:
     - Excel 文件下载
     """
-    from sqlalchemy import select
-    from sqlalchemy.orm import selectinload
-
-    from ...models.billing import Invoice, InvoiceStatus
-    from ...models.customers import Customer
+    from ...models.billing import InvoiceStatus
 
     # 获取数据库会话
     db: AsyncSession = request.ctx.db_session
+    invoice_service = InvoiceService(InvoiceRepository(db), PricingRepository(db))
 
     # 获取查询参数
     customer_id = int(request.args.get("customer_id")) if request.args.get("customer_id") else None
+    keyword = request.args.get("keyword")
     status = request.args.get("status")
-    start_date = request.args.get("start_date")
-    end_date = request.args.get("end_date")
-
-    # 构建基础查询
-    base_stmt = (
-        select(Invoice)
-        .join(Customer, Invoice.customer_id == Customer.id)
-        .options(selectinload(Invoice.customer))
-        .where(
-            Invoice.deleted_at.is_(None),
-            Customer.deleted_at.is_(None),
-        )
+    industry_type = request.args.get("industry_type")
+    erp_system = request.args.get("erp_system")
+    manager_id = int(request.args.get("manager_id")) if request.args.get("manager_id") else None
+    sales_manager_id = (
+        int(request.args.get("sales_manager_id")) if request.args.get("sales_manager_id") else None
     )
 
-    # 应用筛选条件
-    if customer_id:
-        base_stmt = base_stmt.where(Invoice.customer_id == customer_id)
+    # 月份筛选：与列表一致，只接受 YYYY-MM，语义为周期开始日所在 CST 自然月
+    period_month_raw = (request.args.get("period_month") or "").strip()
+    period_month = None
+    if period_month_raw:
+        try:
+            period_month = date.fromisoformat(f"{period_month_raw}-01")
+        except ValueError:
+            return json(
+                {"code": 40001, "message": "月份格式错误，应为 YYYY-MM"},
+                status=400,
+            )
 
     if status:
         # 验证状态值
@@ -2067,41 +2079,22 @@ async def export_invoices(request: Request):
                 },
                 status=400,
             )
-        base_stmt = base_stmt.where(Invoice.status == status)
-
-    if start_date:
-        try:
-            start = date.fromisoformat(start_date)
-            base_stmt = base_stmt.where(Invoice.period_start >= start)
-        except ValueError:
-            return json(
-                {"code": 40001, "message": "开始日期格式错误，应为 YYYY-MM-DD"},
-                status=400,
-            )
-
-    if end_date:
-        try:
-            end = date.fromisoformat(end_date)
-            base_stmt = base_stmt.where(Invoice.period_end <= end)
-        except ValueError:
-            return json(
-                {"code": 40001, "message": "结束日期格式错误，应为 YYYY-MM-DD"},
-                status=400,
-            )
 
     # 数据可见性（服务端强制）：无 customers:view_all 时导出仅限当前用户负责客户的结算单
     scope_user_id = await customer_scope_user_id(request)
-    if scope_user_id is not None:
-        base_stmt = base_stmt.where(
-            or_(
-                Customer.manager_id == scope_user_id,
-                Customer.sales_manager_id == scope_user_id,
-            )
-        )
 
-    # 执行查询
-    result = await db.execute(base_stmt.order_by(Invoice.created_at.desc()))
-    invoices = result.scalars().all()
+    # 与列表共用同一筛选口径，避免「列表筛了、导出却是全量」
+    invoices = await invoice_service.get_invoices_for_export(
+        customer_id=customer_id,
+        keyword=keyword,
+        status=status,
+        period_month=period_month,
+        industry_type=industry_type,
+        erp_system=erp_system,
+        manager_id=manager_id,
+        sales_manager_id=sales_manager_id,
+        mine_user_id=scope_user_id,
+    )
 
     if not invoices:
         return json(

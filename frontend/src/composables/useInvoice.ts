@@ -29,8 +29,7 @@ const defaultFilters = () => ({
   erp_system: '',
   manager_id: '',
   sales_manager_id: '',
-  invoice_date: [] as string[],
-  due_date: [] as string[],
+  period_month: '',
 })
 
 export interface SortState {
@@ -199,14 +198,7 @@ export function useInvoice() {
       if (filters.erp_system) params.erp_system = filters.erp_system
       if (filters.manager_id) params.manager_id = filters.manager_id
       if (filters.sales_manager_id) params.sales_manager_id = filters.sales_manager_id
-      if (filters.invoice_date?.length === 2) {
-        params.invoice_date_from = filters.invoice_date[0]
-        params.invoice_date_to = filters.invoice_date[1]
-      }
-      if (filters.due_date?.length === 2) {
-        params.due_date_from = filters.due_date[0]
-        params.due_date_to = filters.due_date[1]
-      }
+      if (filters.period_month) params.period_month = filters.period_month
       const res = await getInvoices(params)
       invoices.value = res.data?.list || []
       total.value = res.data?.total || 0

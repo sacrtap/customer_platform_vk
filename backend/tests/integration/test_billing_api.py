@@ -1260,6 +1260,78 @@ async def test_get_invoices_filter_industry_type_and_erp_system(
 
 
 @pytest.mark.asyncio
+async def test_get_invoices_filter_period_month_cst_boundary(test_client, auth_token, db_session):
+    """月份筛选：按周期开始日所在 CST 自然月，跨月账期只归属开始月
+
+    回归点：period_start 存 aware UTC，月份边界必须按 CST 换算后再比较。
+    CST 2026-01-01 00:00 存为 UTC 2025-12-31T16:00Z；若按 UTC 自然月切分，
+    这条会被错误排除在 1 月之外。
+    """
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    cid = _unique_customer_id(97000)
+    db_session.execute(
+        text("""
+        INSERT INTO customers (id, company_id, name, account_type,
+                               settlement_cycle, settlement_type, created_at, updated_at)
+        VALUES (:id, :id, :name, 'enterprise', 'monthly', 'prepaid', NOW(), NOW())
+        """),
+        {"id": cid, "name": f"月份筛选_{cid}"},
+    )
+
+    rows = [
+        # CST 1/1 00:00 —— 时区换算写错就会漏掉这条
+        ("INV-MONTH-JAN-START", "2026-01-01T00:00:00+08:00", "2026-01-31T23:59:59+08:00"),
+        ("INV-MONTH-FEB", "2026-02-01T00:00:00+08:00", "2026-02-28T23:59:59+08:00"),
+        # 跨月账期：开始日 1 月、结束日 2 月
+        ("INV-MONTH-SPANS", "2026-01-26T00:00:00+08:00", "2026-02-25T23:59:59+08:00"),
+    ]
+    for no, start, end in rows:
+        db_session.execute(
+            text("""
+            INSERT INTO invoices (invoice_no, customer_id, period_start, period_end,
+                                  total_amount, discount_amount, status, is_auto_generated,
+                                  detail_file_status, created_at, updated_at)
+            VALUES (:no, :cid, :start, :end, 100, 0, 'draft', FALSE,
+                    'pending', NOW(), NOW())
+            """),
+            {"no": no, "cid": cid, "start": start, "end": end},
+        )
+    db_session.commit()
+
+    async def _fetch(month: str) -> set[str]:
+        _request, response = await test_client.get(
+            f"/api/v1/billing/invoices?customer_id={cid}&period_month={month}",
+            headers=headers,
+        )
+        assert response.status == 200
+        assert response.json["code"] == 0
+        return {item["invoice_no"] for item in response.json["data"]["list"]}
+
+    # 1 月：月初零点边界单 + 跨月单；2 月单不出现
+    assert await _fetch("2026-01") == {"INV-MONTH-JAN-START", "INV-MONTH-SPANS"}
+    # 2 月：跨月单不重复出现（归属开始月）
+    assert await _fetch("2026-02") == {"INV-MONTH-FEB"}
+    # 未选月份：不过滤
+    _request, response = await test_client.get(
+        f"/api/v1/billing/invoices?customer_id={cid}",
+        headers=headers,
+    )
+    assert {item["invoice_no"] for item in response.json["data"]["list"]} == {
+        "INV-MONTH-JAN-START",
+        "INV-MONTH-FEB",
+        "INV-MONTH-SPANS",
+    }
+
+    # 非法格式必须 400，而不是静默忽略筛选
+    _request, response = await test_client.get(
+        "/api/v1/billing/invoices?period_month=2026-1",
+        headers=headers,
+    )
+    assert response.status == 400
+    assert response.json["code"] == 40001
+
+
+@pytest.mark.asyncio
 async def test_get_invoices_sort_by_total_amount_asc(test_client, auth_token):
     """测试结算单列表按总金额升序排序"""
     headers = {"Authorization": f"Bearer {auth_token}"}

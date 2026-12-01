@@ -1,6 +1,14 @@
 <template>
   <div class="filters-container">
     <div class="filters">
+      <a-date-picker
+        v-model="filters.period_month"
+        mode="month"
+        value-format="YYYY-MM"
+        placeholder="全部月份"
+        style="width: 150px"
+        @change="emit('search')"
+      />
       <CustomerSearchInput v-model="filters.keyword" @search="emit('search')" />
       <FilterDropdown
         v-model="filters.status"
@@ -55,6 +63,7 @@ interface Filters {
   erp_system: string
   manager_id: string
   sales_manager_id: string
+  period_month: string
 }
 
 const filters = defineModel<Filters>('filters', { required: true })
