@@ -10,7 +10,7 @@ import type { InvoiceItem } from '@/api/billing'
 import { parseTiers } from './tiers'
 
 /** 计费类型文本 — 兼容后端 pricing/tiered/yearly 和前端 fixed/tiered/package */
-export function pricingTypeText(type?: string): string {
+export function pricingTypeText(type?: string | null): string {
   const map: Record<string, string> = {
     fixed: '定价',
     pricing: '定价',

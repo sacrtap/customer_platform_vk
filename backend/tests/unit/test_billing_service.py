@@ -18,7 +18,12 @@ from app.models.billing import (
     RechargeRecord,
 )
 from app.models.customers import Customer
-from app.services.billing import BalanceService, InvoiceService, PricingService
+from app.services.billing import (
+    BalanceService,
+    InvoiceService,
+    PricingService,
+    _compute_deductible_amount,
+)
 from app.utils.timezone import (
     local_date_range_to_utc,
     local_date_to_utc_end,
@@ -1251,6 +1256,55 @@ class TestPricingService_CreateSingleAndMulti:
 # ==================== Test InvoiceService - Calculate Items with Incremental ====================
 
 
+def _build_rule(
+    rule_id,
+    pricing_type,
+    *,
+    device_type=None,
+    layer_type=None,
+    effective_date="2026-01-01",
+    expiry_date=None,
+    created_at=datetime(2026, 1, 1),
+    **fields,
+):
+    """构造带有效期/创建时间的规则 mock（分段计费依赖这三列）"""
+    rule = MagicMock(spec=PricingRule)
+    rule.id = rule_id
+    rule.pricing_type = pricing_type
+    rule.device_type = device_type
+    rule.layer_type = layer_type
+    rule.effective_date = local_date_to_utc_start(effective_date)
+    rule.expiry_date = local_date_to_utc_end(expiry_date) if expiry_date else None
+    rule.created_at = created_at
+    for key, value in fields.items():
+        setattr(rule, key, value)
+    return rule
+
+
+def _usage_row(device_type, layer_type, order_count, floor_count=None):
+    """构造段内用量行（列名与 SQL 聚合别名一致）"""
+    row = MagicMock()
+    row.device_type = device_type
+    row.layer_type = layer_type
+    row.total_quantity = order_count
+    row.total_floor_count = floor_count if floor_count is not None else order_count
+    return row
+
+
+def _usage_result(rows):
+    """构造用量查询结果"""
+    result = MagicMock()
+    result.all.return_value = rows
+    return result
+
+
+def _rules_result(rules):
+    """构造规则查询结果"""
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = rules
+    return result
+
+
 class TestInvoiceService_CalculateItemsIncremental:
     """结算单明细计算测试 - 递增模式"""
 
@@ -1291,6 +1345,10 @@ class TestInvoiceService_CalculateItemsIncremental:
 
         # Mock 规则查询结果
         mock_rule = MagicMock(spec=PricingRule)
+        # 分段选规则依赖有效期/创建时间：单段（覆盖整期）路径需要真实日期
+        mock_rule.effective_date = local_date_to_utc_start("2026-01-01")
+        mock_rule.expiry_date = None
+        mock_rule.created_at = datetime(2026, 1, 1)
         mock_rule.id = 1
         mock_rule.device_type = "L"
         mock_rule.layer_type = "multi"
@@ -1338,6 +1396,10 @@ class TestInvoiceService_CalculateItemsIncremental:
         usage_result.all.return_value = [usage_row]
 
         mock_rule = MagicMock(spec=PricingRule)
+        # 分段选规则依赖有效期/创建时间：单段（覆盖整期）路径需要真实日期
+        mock_rule.effective_date = local_date_to_utc_start("2026-01-01")
+        mock_rule.expiry_date = None
+        mock_rule.created_at = datetime(2026, 1, 1)
         mock_rule.id = 1
         mock_rule.device_type = "L"
         mock_rule.layer_type = "multi"
@@ -1380,6 +1442,10 @@ class TestInvoiceService_CalculateItemsIncremental:
         usage_result.all.return_value = [usage_row]
 
         mock_rule = MagicMock(spec=PricingRule)
+        # 分段选规则依赖有效期/创建时间：单段（覆盖整期）路径需要真实日期
+        mock_rule.effective_date = local_date_to_utc_start("2026-01-01")
+        mock_rule.expiry_date = None
+        mock_rule.created_at = datetime(2026, 1, 1)
         mock_rule.id = 1
         mock_rule.device_type = "L"
         mock_rule.layer_type = "multi"
@@ -1427,6 +1493,10 @@ class TestInvoiceService_CalculateItemsIncremental:
         usage_result.all.return_value = [usage_row]
 
         mock_package = MagicMock(spec=PricingRule)
+        # 分段选规则依赖有效期/创建时间：单段（覆盖整期）路径需要真实日期
+        mock_package.effective_date = local_date_to_utc_start("2026-01-01")
+        mock_package.expiry_date = None
+        mock_package.created_at = datetime(2026, 1, 1)
         mock_package.id = 9
         mock_package.device_type = None
         mock_package.layer_type = None
@@ -1483,6 +1553,10 @@ class TestInvoiceService_CalculateItemsIncremental:
         usage_result.all.return_value = [usage_row]
 
         mock_fixed = MagicMock(spec=PricingRule)
+        # 分段选规则依赖有效期/创建时间：单段（覆盖整期）路径需要真实日期
+        mock_fixed.effective_date = local_date_to_utc_start("2026-01-01")
+        mock_fixed.expiry_date = None
+        mock_fixed.created_at = datetime(2026, 1, 1)
         mock_fixed.id = 1
         mock_fixed.device_type = "L"
         mock_fixed.layer_type = "single"
@@ -1490,6 +1564,10 @@ class TestInvoiceService_CalculateItemsIncremental:
         mock_fixed.unit_price = Decimal("10")
 
         mock_package = MagicMock(spec=PricingRule)
+        # 分段选规则依赖有效期/创建时间：单段（覆盖整期）路径需要真实日期
+        mock_package.effective_date = local_date_to_utc_start("2026-01-01")
+        mock_package.expiry_date = None
+        mock_package.created_at = datetime(2026, 1, 1)
         mock_package.id = 9
         mock_package.device_type = None
         mock_package.layer_type = None
@@ -1543,6 +1621,10 @@ class TestInvoiceService_CalculateItemsIncremental:
         usage_result.all.return_value = [usage_row]
 
         mock_package = MagicMock(spec=PricingRule)
+        # 分段选规则依赖有效期/创建时间：单段（覆盖整期）路径需要真实日期
+        mock_package.effective_date = local_date_to_utc_start("2026-01-01")
+        mock_package.expiry_date = None
+        mock_package.created_at = datetime(2026, 1, 1)
         mock_package.id = 9
         mock_package.device_type = None
         mock_package.layer_type = None
@@ -1602,6 +1684,10 @@ class TestInvoiceService_CalculateItemsIncremental:
         usage_result.all.return_value = [usage_row]
 
         mock_package = MagicMock(spec=PricingRule)
+        # 分段选规则依赖有效期/创建时间：单段（覆盖整期）路径需要真实日期
+        mock_package.effective_date = local_date_to_utc_start("2026-01-01")
+        mock_package.expiry_date = None
+        mock_package.created_at = datetime(2026, 1, 1)
         mock_package.id = 9
         mock_package.device_type = None
         mock_package.layer_type = None
@@ -1632,6 +1718,216 @@ class TestInvoiceService_CalculateItemsIncremental:
         assert item["over_limit_cost"] == Decimal("2000")
         assert item["subtotal"] == Decimal("12000")
         assert total_amount == Decimal("12000")
+
+    @pytest.mark.asyncio
+    async def test_calculate_items_package_expired_mid_period(
+        self, invoice_service, mock_db_session
+    ):
+        """包年到期日落在账期内：包年段 + 后续定价段分别计费（哈尔滨舜嘉 1352 场景）
+
+        包年 9980/年 有效至 CST 2026-11-20，定价 L 18/单 自 CST 2026-11-21 生效。
+        11-01~11-20 包年 20 天 → 27.34 × 20 = 546.80
+        11-21~11-30 定价 L/single 14 单 → 252、L/multi 1 单 2 层 → 18
+        合计 816.80（修复前整期按包年 30 天 = 820.20）
+        """
+        package_rule = _build_rule(
+            178,
+            "package",
+            effective_date="2025-11-21",
+            expiry_date="2026-11-20",
+            package_limits={"base_fee": 9980, "is_unlimited": True},
+            unit_price=None,
+        )
+        fixed_single = _build_rule(
+            302,
+            "fixed",
+            device_type="L",
+            layer_type="single",
+            effective_date="2026-11-21",
+            unit_price=Decimal("18"),
+            multi_floor_pricing_type="unified",
+            additional_floor_price=None,
+        )
+        fixed_multi = _build_rule(
+            303,
+            "fixed",
+            device_type="L",
+            layer_type="multi",
+            effective_date="2026-11-21",
+            unit_price=Decimal("18"),
+            multi_floor_pricing_type="unified",
+            additional_floor_price=None,
+        )
+
+        mock_db_session.execute.side_effect = [
+            _usage_result([_usage_row("L", "single", 19)]),  # 整期用量（非空即过）
+            _rules_result([package_rule, fixed_single, fixed_multi]),
+            # 段 1（11-01~11-20）：包年规则活跃，含包年占位行的 0 单
+            _usage_result([_usage_row("L", "single", 19), _usage_row("package", "package", 0)]),
+            # 段 2（11-21~11-30）：定价规则活跃
+            _usage_result([_usage_row("L", "single", 14), _usage_row("L", "multi", 1, 2)]),
+        ]
+
+        items, total_amount = await invoice_service.calculate_items_from_rules(
+            customer_id=1352,
+            period_start=local_date_range_to_utc("2026-11-01", "2026-11-30")[0],
+            period_end=local_date_range_to_utc("2026-11-01", "2026-11-30")[1],
+        )
+
+        assert len(items) == 3
+        assert items[0]["pricing_rule_id"] == 178  # 包年明细排在最前
+        by_rule = {item["pricing_rule_id"]: item for item in items}
+        assert by_rule[178]["package_type"] == "unlimited"
+        assert by_rule[178]["period_days"] == 20
+        assert by_rule[178]["unit_price"] == Decimal("27.34")
+        assert by_rule[178]["subtotal"] == Decimal("546.80")
+        assert by_rule[302]["subtotal"] == Decimal("252")
+        assert by_rule[303]["subtotal"] == Decimal("18")
+        assert total_amount == Decimal("816.80")
+
+    @pytest.mark.asyncio
+    async def test_calculate_items_expired_package_excluded(self, invoice_service, mock_db_session):
+        """完全过期的包年规则不参与计费：仅按定价规则生成一条明细
+
+        包年 2026-10-31 到期（与 11 月账期无重叠，被重叠条件排除），
+        定价规则自 2026-11-01 生效 → 单段、只需 2 次 execute（整期用量 + 规则）。
+        """
+        fixed_rule = _build_rule(
+            1,
+            "fixed",
+            device_type="L",
+            layer_type="single",
+            effective_date="2026-11-01",
+            unit_price=Decimal("18"),
+            multi_floor_pricing_type="unified",
+            additional_floor_price=None,
+        )
+
+        mock_db_session.execute.side_effect = [
+            _usage_result([_usage_row("L", "single", 10)]),
+            _rules_result([fixed_rule]),
+        ]
+
+        items, total_amount = await invoice_service.calculate_items_from_rules(
+            customer_id=100,
+            period_start=local_date_range_to_utc("2026-11-01", "2026-11-30")[0],
+            period_end=local_date_range_to_utc("2026-11-01", "2026-11-30")[1],
+        )
+
+        assert len(items) == 1
+        assert items[0]["pricing_type"] == "fixed"
+        assert items[0]["subtotal"] == Decimal("180")
+        assert total_amount == Decimal("180")
+
+    @pytest.mark.asyncio
+    async def test_calculate_items_limited_package_straddle(self, invoice_service, mock_db_session):
+        """限量包年跨期：套餐额度只套包年段用量，后续段按定价规则计费
+
+        base_fee=10000, limit_count=100, over_limit_unit_price=100，包年覆盖 11-01~11-20
+        段 1 X/single 120 单 → usage_cost=10000、over_limit_cost=2000、subtotal=12000
+        段 2 L/single 14 单 × 18 → 252；合计 12252
+        """
+        package_rule = _build_rule(
+            9,
+            "package",
+            effective_date="2025-11-01",
+            expiry_date="2026-11-20",
+            package_limits={
+                "base_fee": 10000,
+                "is_unlimited": False,
+                "limit_count": 100,
+                "over_limit_unit_price": 100,
+            },
+            unit_price=None,
+        )
+        fixed_rule = _build_rule(
+            1,
+            "fixed",
+            device_type="L",
+            layer_type="single",
+            effective_date="2026-11-21",
+            unit_price=Decimal("18"),
+            multi_floor_pricing_type="unified",
+            additional_floor_price=None,
+        )
+
+        mock_db_session.execute.side_effect = [
+            _usage_result([_usage_row("X", "single", 120)]),
+            _rules_result([package_rule, fixed_rule]),
+            _usage_result([_usage_row("X", "single", 120)]),
+            _usage_result([_usage_row("L", "single", 14)]),
+        ]
+
+        items, total_amount = await invoice_service.calculate_items_from_rules(
+            customer_id=100,
+            period_start=local_date_range_to_utc("2026-11-01", "2026-11-30")[0],
+            period_end=local_date_range_to_utc("2026-11-01", "2026-11-30")[1],
+        )
+
+        assert len(items) == 2
+        by_rule = {item["pricing_rule_id"]: item for item in items}
+        assert by_rule[9]["package_type"] == "limited"
+        assert by_rule[9]["in_package_quantity"] == 100
+        assert by_rule[9]["over_limit_quantity"] == 20
+        assert by_rule[9]["usage_cost"] == 10000.0
+        assert by_rule[9]["over_limit_cost"] == 2000.0
+        assert by_rule[9]["subtotal"] == Decimal("12000")
+        assert by_rule[1]["subtotal"] == Decimal("252")
+        assert total_amount == Decimal("12252")
+
+    @pytest.mark.asyncio
+    async def test_calculate_items_tiered_aggregated_across_segments(
+        self, invoice_service, mock_db_session
+    ):
+        """阶梯规则跨段：先按规则聚合用量再套阶梯公式（分段各算会多收）
+
+        L 阶梯 0-99@10、100+@8 全期有效；N 定价 10/单 于 11-15 到期制造段边界。
+        段 1 L 50 单 60 层 + N 5 单；段 2 L 50 单 60 层。
+        L 聚合 100 单 120 层 → 100×10 + 20×8 = 1160（分段各算为 600+600=1200）
+        """
+        tiered_rule = _build_rule(
+            5,
+            "tiered",
+            device_type="L",
+            layer_type="single",
+            effective_date="2026-11-01",
+            tiers=[
+                {"min": 0, "max": 99, "price": 10},
+                {"min": 100, "max": None, "price": 8},
+            ],
+        )
+        n_fixed = _build_rule(
+            6,
+            "fixed",
+            device_type="N",
+            layer_type="single",
+            effective_date="2026-11-01",
+            expiry_date="2026-11-15",
+            unit_price=Decimal("10"),
+            multi_floor_pricing_type="unified",
+            additional_floor_price=None,
+        )
+
+        mock_db_session.execute.side_effect = [
+            _usage_result([_usage_row("L", "single", 100, 120), _usage_row("N", "single", 5)]),
+            _rules_result([tiered_rule, n_fixed]),
+            _usage_result([_usage_row("L", "single", 50, 60), _usage_row("N", "single", 5)]),
+            _usage_result([_usage_row("L", "single", 50, 60)]),
+        ]
+
+        items, total_amount = await invoice_service.calculate_items_from_rules(
+            customer_id=100,
+            period_start=local_date_range_to_utc("2026-11-01", "2026-11-30")[0],
+            period_end=local_date_range_to_utc("2026-11-01", "2026-11-30")[1],
+        )
+
+        assert len(items) == 2
+        by_rule = {item["pricing_rule_id"]: item for item in items}
+        assert by_rule[5]["quantity"] == Decimal("120")  # 楼层数（计价基准）
+        assert by_rule[5]["order_count"] == Decimal("100")  # 单数
+        assert by_rule[5]["subtotal"] == Decimal("1160")
+        assert by_rule[6]["subtotal"] == Decimal("50")
+        assert total_amount == Decimal("1210")
 
     @pytest.mark.asyncio
     async def test_generate_invoice_uses_subtotal(self, invoice_service, mock_db_session):
@@ -3103,3 +3399,198 @@ class TestInvoiceService_DiscountApproval:
         assert invoice.cancelled_at == "2026-10-24 01:00:00", (
             "cancelled_at 应记 CST 墙钟 01:00；若为 17:00 说明又退回 datetime.now()"
         )
+
+
+# ==================== 扣款口径（B 口径：包年段不扣余额） ====================
+
+
+def _make_item(
+    subtotal,
+    pricing_type=None,
+    quantity=Decimal("1"),
+    unit_price=Decimal("0"),
+    rule=None,
+):
+    """构造结算明细（transient，不落库）"""
+    item = InvoiceItem(
+        quantity=Decimal(str(quantity)),
+        unit_price=Decimal(str(unit_price)),
+        subtotal=None if subtotal is None else Decimal(str(subtotal)),
+        pricing_type=pricing_type,
+    )
+    if rule is not None:
+        item.pricing_rule = rule
+    return item
+
+
+def _make_invoice(items, total_amount, discount_amount=Decimal("0")):
+    """构造结算单（transient），items 直接挂关系"""
+    invoice = Invoice(
+        id=1,
+        customer_id=100,
+        status="pending_customer",
+        total_amount=Decimal(str(total_amount)),
+        discount_amount=Decimal(str(discount_amount)),
+    )
+    invoice.items = items
+    return invoice
+
+
+class TestComputeDeductibleAmount:
+    """应扣金额口径：包年明细不扣余额，减免只冲抵应扣段"""
+
+    def test_mixed_items_deducts_only_non_package(self):
+        invoice = _make_invoice(
+            [_make_item("546.80", "package"), _make_item("270.00", "fixed")],
+            total_amount="816.80",
+        )
+        assert _compute_deductible_amount(invoice) == (
+            Decimal("270.00"),
+            Decimal("546.80"),
+        )
+
+    def test_discount_offsets_deductible_segment(self):
+        invoice = _make_invoice(
+            [_make_item("546.80", "package"), _make_item("270.00", "fixed")],
+            total_amount="816.80",
+            discount_amount="100.00",
+        )
+        assert _compute_deductible_amount(invoice) == (
+            Decimal("170.00"),
+            Decimal("546.80"),
+        )
+
+    def test_discount_exceeding_deductible_clamps_to_zero(self):
+        invoice = _make_invoice(
+            [_make_item("546.80", "package"), _make_item("270.00", "fixed")],
+            total_amount="816.80",
+            discount_amount="300.00",
+        )
+        assert _compute_deductible_amount(invoice) == (Decimal("0"), Decimal("546.80"))
+
+    def test_negative_discount_surcharge_adds_to_deductible(self):
+        invoice = _make_invoice(
+            [_make_item("546.80", "package"), _make_item("270.00", "fixed")],
+            total_amount="816.80",
+            discount_amount="-50.00",
+        )
+        assert _compute_deductible_amount(invoice) == (
+            Decimal("320.00"),
+            Decimal("546.80"),
+        )
+
+    def test_pure_package_invoice_deducts_zero(self):
+        invoice = _make_invoice([_make_item("546.80", "package")], total_amount="546.80")
+        assert _compute_deductible_amount(invoice) == (Decimal("0"), Decimal("546.80"))
+
+    def test_invoice_without_items_falls_back_to_total(self):
+        """Excel 导入单（只建单头）/历史异常单：保持整单扣款旧行为"""
+        invoice = _make_invoice([], total_amount="816.80")
+        assert _compute_deductible_amount(invoice) == (Decimal("816.80"), Decimal("0"))
+
+    def test_invoice_without_items_discount_clamps_to_zero(self):
+        invoice = _make_invoice([], total_amount="816.80", discount_amount="900.00")
+        assert _compute_deductible_amount(invoice) == (Decimal("0"), Decimal("0"))
+
+    def test_item_without_subtotal_falls_back_to_quantity_price(self):
+        invoice = _make_invoice(
+            [_make_item(None, "fixed", quantity=3, unit_price=90)],
+            total_amount="270.00",
+        )
+        assert _compute_deductible_amount(invoice) == (Decimal("270.00"), Decimal("0"))
+
+    def test_history_item_without_frozen_type_falls_back_to_rule(self):
+        """历史行 pricing_type 为 NULL：回退规则当前类型（迁移前行为）"""
+        rule = PricingRule(pricing_type="package")
+        invoice = _make_invoice(
+            [_make_item("546.80", None, rule=rule)],
+            total_amount="546.80",
+        )
+        assert _compute_deductible_amount(invoice) == (Decimal("0"), Decimal("546.80"))
+
+    def test_frozen_type_wins_over_rule_change(self):
+        """规则事后改类型：冻结列优先，不漂移扣款口径"""
+        rule = PricingRule(pricing_type="package")
+        invoice = _make_invoice(
+            [_make_item("270.00", "fixed", rule=rule)],
+            total_amount="270.00",
+        )
+        assert _compute_deductible_amount(invoice) == (Decimal("270.00"), Decimal("0"))
+
+
+class TestDeductionAmountPolicy:
+    """客户确认扣款：_execute_deduction 按应扣口径执行"""
+
+    @pytest.fixture
+    def invoice_service(self, mock_db_session):
+        from app.repository import InvoiceRepository, PricingRepository
+
+        mock_invoice_repo = MagicMock(spec=InvoiceRepository)
+        mock_invoice_repo.db = mock_db_session
+        mock_pricing_repo = MagicMock(spec=PricingRepository)
+        mock_pricing_repo.db = mock_db_session
+        return InvoiceService(invoice_repo=mock_invoice_repo, pricing_repo=mock_pricing_repo)
+
+    @pytest.mark.asyncio
+    async def test_mixed_invoice_deducts_only_non_package_amount(self, invoice_service):
+        invoice = _make_invoice(
+            [_make_item("546.80", "package"), _make_item("270.00", "fixed")],
+            total_amount="816.80",
+        )
+        consume_mock = AsyncMock(return_value=(True, "ok"))
+        with (
+            patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)),
+            patch.object(BalanceService, "consume", consume_mock),
+        ):
+            success, _ = await invoice_service.confirm_invoice(invoice_id=1, user_id=7)
+
+        assert success is True
+        assert invoice.status == "completed"
+        assert consume_mock.await_args.kwargs["amount"] == Decimal("270.00")
+
+    @pytest.mark.asyncio
+    async def test_pure_package_invoice_completes_without_deduction(self, invoice_service):
+        invoice = _make_invoice([_make_item("546.80", "package")], total_amount="546.80")
+        consume_mock = AsyncMock(return_value=(True, "ok"))
+        with (
+            patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)),
+            patch.object(BalanceService, "consume", consume_mock),
+        ):
+            success, message = await invoice_service.confirm_invoice(invoice_id=1, user_id=7)
+
+        assert success is True
+        assert invoice.status == "completed"
+        consume_mock.assert_not_awaited()
+        assert "不扣余额" in message
+
+    @pytest.mark.asyncio
+    async def test_zero_deductible_skips_settlement_account_check(self, invoice_service):
+        """应扣 0 时不再要求结算账户客户存在（纯包年单无余额行也应成功）"""
+        invoice = _make_invoice([_make_item("546.80", "package")], total_amount="546.80")
+        invoice.settlement_account_id = 999
+        with (
+            patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)),
+            patch.object(InvoiceService, "_get_customer", AsyncMock(return_value=None)),
+            patch.object(BalanceService, "consume", AsyncMock(return_value=(True, "ok"))),
+        ):
+            success, _ = await invoice_service.confirm_invoice(invoice_id=1, user_id=7)
+
+        assert success is True
+        assert invoice.status == "completed"
+
+    @pytest.mark.asyncio
+    async def test_discount_offsets_only_deductible_segment(self, invoice_service):
+        invoice = _make_invoice(
+            [_make_item("546.80", "package"), _make_item("270.00", "fixed")],
+            total_amount="816.80",
+            discount_amount="100.00",
+        )
+        consume_mock = AsyncMock(return_value=(True, "ok"))
+        with (
+            patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)),
+            patch.object(BalanceService, "consume", consume_mock),
+        ):
+            success, _ = await invoice_service.confirm_invoice(invoice_id=1, user_id=7)
+
+        assert success is True
+        assert consume_mock.await_args.kwargs["amount"] == Decimal("170.00")

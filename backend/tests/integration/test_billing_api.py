@@ -13,6 +13,7 @@ Billing API 集成测试
 9. POST /api/v1/billing/invoices/:id/complete - 完成结算
 """
 
+import json
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -4011,3 +4012,397 @@ async def test_revoke_removes_recharge_from_balance_trend(
     assert after.status == 200, after.json
     after_month = next(r for r in after.json["data"] if r["month"] == month_key)
     assert Decimal(str(after_month["real_amount"])) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.smoke
+async def test_invoice_package_expiry_straddle(test_client, auth_token, db_session, test_customer):
+    """包年到期日落在账期内：预览 → 生成 → 详情三处按规则有效期分段计费
+
+    复刻哈尔滨舜嘉地产（customer_id=1352）生产数据：
+    - 包年规则 9980/年（不限量），CST 有效至 2026-11-20
+      （库里存 2025-11-20T16:00Z ~ 2026-11-20T15:59:59Z）
+    - 定价规则 L single/multi 18/单，CST 2026-11-21 起生效（无到期日）
+    - 用量：CST 11-01~11-19 每日 L/single 1 单；11-21~11-27 每日 2 单；11-28 L/multi 1 单 2 层
+
+    期望 816.80 = 包年 20 天 27.34×20 = 546.80 + 14×18 = 252 + 18
+    （修复前：整期按包年 30 天 = 820.20 单条明细，后续定价规则被忽略）
+    """
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    customer_id = test_customer["id"]
+    period = {"customer_id": customer_id, "period_start": "2026-11-01", "period_end": "2026-11-30"}
+
+    db_session.execute(
+        text("""
+        INSERT INTO pricing_rules
+            (customer_id, device_type, layer_type, pricing_type, unit_price,
+             multi_floor_pricing_type, package_type, package_limits, tiers,
+             effective_date, expiry_date, created_at, updated_at)
+        VALUES
+            (:cid, NULL, NULL, 'package', NULL, NULL, 'A',
+             CAST(:pkg_limits AS JSON), CAST('[]' AS JSON),
+             :pkg_effective, :pkg_expiry, NOW(), NOW()),
+            (:cid, 'L', 'single', 'fixed', 18, 'unified', NULL, CAST('[]' AS JSON),
+             CAST('[]' AS JSON), :fixed_effective, NULL, NOW(), NOW()),
+            (:cid, 'L', 'multi', 'fixed', 18, 'unified', NULL, CAST('[]' AS JSON),
+             CAST('[]' AS JSON), :fixed_effective, NULL, NOW(), NOW())
+        """),
+        {
+            "cid": customer_id,
+            "pkg_limits": json.dumps({"base_fee": 9980, "is_unlimited": True}),
+            "pkg_effective": "2025-11-20T16:00:00+00:00",  # CST 2025-11-21 00:00
+            "pkg_expiry": "2026-11-20T15:59:59+00:00",  # CST 2026-11-20 23:59:59
+            "fixed_effective": "2026-11-20T16:00:00+00:00",  # CST 2026-11-21 00:00
+        },
+    )
+
+    def _insert_usage(day: str, layer_type: str, order_count: int, floor_count: int, cost: float):
+        db_session.execute(
+            text("""
+            INSERT INTO daily_consumptions
+                (customer_id, consumption_date, device_type, layer_type,
+                 order_count, total_floor_count, total_cost, created_at, updated_at)
+            VALUES (:cid, :d, 'L', :layer, :orders, :floors, :cost, NOW(), NOW())
+            """),
+            {
+                "cid": customer_id,
+                "d": local_date_to_utc_start(day),
+                "layer": layer_type,
+                "orders": order_count,
+                "floors": floor_count,
+                "cost": cost,
+            },
+        )
+
+    # 包年有效段：11-01~11-19 共 19 单（11-20 无用量，但包年按日计收 20 天）
+    for day_of_month in range(1, 20):
+        _insert_usage(f"2026-11-{day_of_month:02d}", "single", 1, 1, 27.34)
+    # 定价有效段：11-21~11-27 每日 2 单 = 14 单，11-28 多层 1 单 2 层
+    for day_of_month in range(21, 28):
+        _insert_usage(f"2026-11-{day_of_month:02d}", "single", 2, 2, 36.0)
+    _insert_usage("2026-11-28", "multi", 1, 2, 18.0)
+    db_session.commit()
+
+    # 1. 预览：分段计费，包年 20 天 + 定价两段
+    _, preview = await test_client.post(
+        "/api/v1/billing/invoices/calculate-items", json=period, headers=headers
+    )
+    assert preview.status == 200, preview.json
+    preview_items = preview.json["data"]["items"]
+    assert len(preview_items) == 3
+    package_item = next(i for i in preview_items if i["pricing_type"] == "package")
+    assert package_item["period_days"] == 20
+    assert Decimal(str(package_item["subtotal"])) == Decimal("546.80")
+    assert Decimal(str(preview.json["data"]["total_amount"])) == Decimal("816.80")
+
+    # 2. 生成（不传 items，走同一计费逻辑）：金额与预览一致
+    _, generated = await test_client.post(
+        "/api/v1/billing/invoices/generate", json=period, headers=headers
+    )
+    assert generated.status == 201, generated.json
+    invoice_id = generated.json["data"]["id"]
+    assert Decimal(str(generated.json["data"]["total_amount"])) == Decimal("816.80")
+
+    # 3. 详情：冻结快照的包年分量按规则有效期窗口还原（不再整期 30 天）
+    _, detail = await test_client.get(f"/api/v1/billing/invoices/{invoice_id}", headers=headers)
+    assert detail.status == 200, detail.json
+    detail_items = detail.json["data"]["items"]
+    assert len(detail_items) == 3
+    detail_package = next(i for i in detail_items if i["pricing_type"] == "package")
+    assert detail_package["period_days"] == 20
+    assert Decimal(str(detail_package["subtotal"])) == Decimal("546.80")
+    fixed_subtotals = {
+        i["layer_type"]: Decimal(str(i["subtotal"]))
+        for i in detail_items
+        if i["pricing_type"] == "fixed"
+    }
+    assert fixed_subtotals == {"single": Decimal("252"), "multi": Decimal("18")}
+
+    # 4. 软删守卫：覆盖全期的高额包年规则已软删，不得参与计费
+    db_session.execute(
+        text("""
+        INSERT INTO pricing_rules
+            (customer_id, device_type, layer_type, pricing_type, package_type,
+             package_limits, tiers, effective_date, expiry_date,
+             created_at, updated_at, deleted_at)
+        VALUES (:cid, NULL, NULL, 'package', 'A', CAST(:limits AS JSON),
+                CAST('[]' AS JSON), '2026-10-31T16:00:00+00:00', NULL,
+                NOW(), NOW(), NOW())
+        """),
+        {"cid": customer_id, "limits": json.dumps({"base_fee": 999999, "is_unlimited": True})},
+    )
+    db_session.commit()
+
+    _, preview_after = await test_client.post(
+        "/api/v1/billing/invoices/calculate-items", json=period, headers=headers
+    )
+    assert preview_after.status == 200, preview_after.json
+    assert Decimal(str(preview_after.json["data"]["total_amount"])) == Decimal("816.80")
+    assert len(preview_after.json["data"]["items"]) == 3
+
+
+@pytest.mark.asyncio
+async def test_generate_invoice_package_item_missing_device_type_key(
+    test_client, auth_token, test_customer
+):
+    """生成结算单：包年明细缺 device_type 键（前端序列化丢 null）不得 500
+
+    包年明细的 device_type/layer_type 后端返回 null；前端曾把 null 清成 undefined，
+    JSON.stringify 丢弃该键 → 服务层硬取 item["device_type"] 抛 KeyError（500）。
+    该键缺失时应落库 NULL，与详情/Excel 的「—」展示一致。
+    """
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    customer_id = test_customer["id"]
+
+    _, response = await test_client.post(
+        "/api/v1/billing/invoices/generate",
+        json={
+            "customer_id": customer_id,
+            "period_start": "2026-04-01",
+            "period_end": "2026-04-30",
+            "items": [
+                {
+                    # 无 device_type / layer_type 键（模拟前端丢 null）
+                    "quantity": 20,
+                    "unit_price": 27.34,
+                    "subtotal": 546.8,
+                    "order_count": 19,
+                    "pricing_type": "package",
+                    "package_type": "unlimited",
+                    "base_fee": 9980,
+                    "period_days": 20,
+                }
+            ],
+        },
+        headers=headers,
+    )
+
+    assert response.status == 201, response.json
+    invoice_id = response.json["data"]["id"]
+    assert Decimal(str(response.json["data"]["total_amount"])) == Decimal("546.80")
+
+    _, detail = await test_client.get(f"/api/v1/billing/invoices/{invoice_id}", headers=headers)
+    assert detail.status == 200, detail.json
+    [item] = detail.json["data"]["items"]
+    assert item["device_type"] is None
+    assert item["layer_type"] is None
+    assert Decimal(str(item["subtotal"])) == Decimal("546.80")
+
+
+# ==================== 扣款口径：包年段不扣余额（B 口径） ====================
+
+
+def _package_item(subtotal="546.80", quantity=20, unit_price="27.34", order_count=19):
+    return {
+        "device_type": None,
+        "layer_type": None,
+        "quantity": quantity,
+        "unit_price": unit_price,
+        "subtotal": subtotal,
+        "order_count": order_count,
+        "pricing_type": "package",
+        "pricing_rule_id": None,
+    }
+
+
+def _fixed_item(subtotal="270.00", quantity=15, unit_price=18):
+    return {
+        "device_type": "L",
+        "layer_type": "single",
+        "quantity": quantity,
+        "unit_price": unit_price,
+        "subtotal": subtotal,
+        "order_count": quantity,
+        "pricing_type": "fixed",
+        "pricing_rule_id": None,
+    }
+
+
+async def _generate_and_submit(
+    test_client, headers, customer_id, items, period=("2026-11-01", "2026-11-30")
+):
+    """生成结算单并提交到待客户确认，返回 (invoice_id, 生成响应)"""
+    _, gen_res = await test_client.post(
+        "/api/v1/billing/invoices/generate",
+        json={
+            "customer_id": customer_id,
+            "period_start": period[0],
+            "period_end": period[1],
+            "items": items,
+        },
+        headers=headers,
+    )
+    assert gen_res.status == 201, gen_res.json
+    invoice_id = gen_res.json["data"]["id"]
+
+    _, submit_res = await test_client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/submit", headers=headers
+    )
+    assert submit_res.status == 200, submit_res.json
+
+    _, detail_res = await test_client.get(f"/api/v1/billing/invoices/{invoice_id}", headers=headers)
+    assert detail_res.json["data"]["status"] == "pending_customer"
+    return invoice_id, gen_res
+
+
+def _balance_row(db_session, customer_id):
+    return db_session.execute(
+        text(
+            """
+            SELECT total_amount, real_amount, bonus_amount, used_total, used_real, used_bonus
+            FROM customer_balances WHERE customer_id = :cid
+            """
+        ),
+        {"cid": customer_id},
+    ).first()
+
+
+@pytest.mark.asyncio
+async def test_confirm_mixed_invoice_deducts_only_pricing_segment(
+    test_client, auth_token, test_customer_with_balance, db_session
+):
+    """包年+定价混合单：客户确认只扣定价段，包年段不扣余额"""
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    customer_id = test_customer_with_balance["id"]
+
+    invoice_id, gen_res = await _generate_and_submit(
+        test_client, headers, customer_id, [_package_item(), _fixed_item()]
+    )
+    assert Decimal(str(gen_res.json["data"]["total_amount"])) == Decimal("816.80")
+
+    # 冻结列随生成落库
+    stored = db_session.execute(
+        text(
+            "SELECT pricing_type, subtotal FROM invoice_items WHERE invoice_id = :iid ORDER BY id"
+        ),
+        {"iid": invoice_id},
+    ).all()
+    assert [(row[0], Decimal(str(row[1]))) for row in stored] == [
+        ("package", Decimal("546.80")),
+        ("fixed", Decimal("270.00")),
+    ]
+
+    # 详情返回实扣口径
+    _, detail_res = await test_client.get(f"/api/v1/billing/invoices/{invoice_id}", headers=headers)
+    assert Decimal(str(detail_res.json["data"]["deductible_amount"])) == Decimal("270.00")
+    assert Decimal(str(detail_res.json["data"]["package_excluded_amount"])) == Decimal("546.80")
+
+    _, confirm_res = await test_client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/confirm", headers=headers
+    )
+    assert confirm_res.status == 200, confirm_res.json
+    assert confirm_res.json["code"] == 0
+
+    # 余额只减 270（先赠后实，bonus 10000 → 9730）
+    balance = _balance_row(db_session, customer_id)
+    assert Decimal(str(balance[0])) == Decimal("49730.00")
+    assert Decimal(str(balance[1])) == Decimal("40000.00")
+    assert Decimal(str(balance[2])) == Decimal("9730.00")
+    assert Decimal(str(balance[3])) == Decimal("5270.00")  # used_total 5000 + 270
+    assert Decimal(str(balance[4])) == Decimal("4000.00")  # used_real 不变（先赠后实）
+    assert Decimal(str(balance[5])) == Decimal("1270.00")  # used_bonus 1000 + 270
+
+    records = db_session.execute(
+        text("SELECT amount, invoice_id FROM consumption_records WHERE customer_id = :cid"),
+        {"cid": customer_id},
+    ).all()
+    assert len(records) == 1
+    assert Decimal(str(records[0][0])) == Decimal("270.00")
+    assert records[0][1] == invoice_id
+
+    _, final_detail = await test_client.get(
+        f"/api/v1/billing/invoices/{invoice_id}", headers=headers
+    )
+    assert final_detail.json["data"]["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_confirm_pure_package_invoice_skips_balance_deduction(
+    test_client, auth_token, test_customer_with_balance, db_session
+):
+    """纯包年单：客户确认直接完成，余额不变、不写消费流水"""
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    customer_id = test_customer_with_balance["id"]
+
+    invoice_id, gen_res = await _generate_and_submit(
+        test_client, headers, customer_id, [_package_item()]
+    )
+    assert Decimal(str(gen_res.json["data"]["total_amount"])) == Decimal("546.80")
+
+    _, confirm_res = await test_client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/confirm", headers=headers
+    )
+    assert confirm_res.status == 200, confirm_res.json
+    assert confirm_res.json["code"] == 0
+
+    balance = _balance_row(db_session, customer_id)
+    assert Decimal(str(balance[0])) == Decimal("50000.00")
+    assert Decimal(str(balance[2])) == Decimal("10000.00")
+
+    count = db_session.execute(
+        text("SELECT count(*) FROM consumption_records WHERE customer_id = :cid"),
+        {"cid": customer_id},
+    ).scalar()
+    assert count == 0
+
+    _, detail_res = await test_client.get(f"/api/v1/billing/invoices/{invoice_id}", headers=headers)
+    assert detail_res.json["data"]["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_confirm_discount_offsets_only_deductible_segment(
+    test_client, auth_token, test_customer_with_balance, db_session
+):
+    """减免只冲抵应扣段：816.80（包年 546.80 + 定价 270）减免 100 → 实扣 170"""
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    customer_id = test_customer_with_balance["id"]
+
+    invoice_id, _ = await _generate_and_submit(
+        test_client, headers, customer_id, [_package_item(), _fixed_item()]
+    )
+    db_session.execute(
+        text("UPDATE invoices SET discount_amount = 100 WHERE id = :iid"),
+        {"iid": invoice_id},
+    )
+    db_session.commit()
+
+    _, confirm_res = await test_client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/confirm", headers=headers
+    )
+    assert confirm_res.status == 200, confirm_res.json
+
+    records = db_session.execute(
+        text("SELECT amount FROM consumption_records WHERE customer_id = :cid"),
+        {"cid": customer_id},
+    ).all()
+    assert len(records) == 1
+    assert Decimal(str(records[0][0])) == Decimal("170.00")
+
+
+@pytest.mark.asyncio
+async def test_confirm_invoice_without_items_falls_back_to_total(
+    test_client, auth_token, test_customer_with_balance, db_session
+):
+    """无明细单（Excel 导入只建单头）：回退整单扣款，保持既有行为"""
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    customer_id = test_customer_with_balance["id"]
+
+    invoice_id, _ = await _generate_and_submit(
+        test_client, headers, customer_id, [_package_item(), _fixed_item()]
+    )
+    db_session.execute(
+        text("DELETE FROM invoice_items WHERE invoice_id = :iid"), {"iid": invoice_id}
+    )
+    db_session.commit()
+
+    _, confirm_res = await test_client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/confirm", headers=headers
+    )
+    assert confirm_res.status == 200, confirm_res.json
+
+    records = db_session.execute(
+        text("SELECT amount FROM consumption_records WHERE customer_id = :cid"),
+        {"cid": customer_id},
+    ).all()
+    assert len(records) == 1
+    assert Decimal(str(records[0][0])) == Decimal("816.80")

@@ -254,8 +254,7 @@ const itemColumns = [
 
 const totalPreview = computed(() =>
   calculatedItems.value.reduce(
-    (sum, item) =>
-      sum + (item.subtotal !== undefined ? item.subtotal : item.quantity * item.unit_price),
+    (sum, item) => sum + (item.subtotal ?? item.quantity * item.unit_price),
     0
   )
 )
@@ -269,15 +268,10 @@ const fetchCalculatedItems = async () => {
         period_start: form.period_start,
         period_end: form.period_end,
       })
-      // 将后端可能返回的 null 值转为 undefined，以兼容 InvoiceItem 类型
-      const rawItems = (res.data?.items || []) as Array<Record<string, unknown>>
-      calculatedItems.value = rawItems.map((item) => {
-        const cleaned: Record<string, unknown> = {}
-        for (const [key, value] of Object.entries(item)) {
-          cleaned[key] = value === null ? undefined : value
-        }
-        return cleaned as unknown as InvoiceItem
-      })
+      // 原样保留后端 items：包年明细的 device_type/layer_type 为 null（与 DB 可空列、
+      // 详情/Excel 的「—」展示一致）。此前把 null 清成 undefined，JSON.stringify 会
+      // 丢弃该键，导致后端 generate 取不到 device_type（2026-12-01 修复）。
+      calculatedItems.value = (res.data?.items || []) as InvoiceItem[]
     } catch (err: unknown) {
       calculatedItems.value = []
       // 后端对「无用量/无匹配规则」返回 400 + 精确 message（如「该客户在结算周期内

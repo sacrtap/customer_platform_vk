@@ -46,6 +46,8 @@ from ...utils.tiers import TierFormatError
 from ...utils.timezone import (
     cst_today,
     local_date_range_to_utc,
+    local_date_to_utc_end,
+    local_date_to_utc_start,
     naive_cst_datetime_str,
     utc_to_cst_date_str,
 )
@@ -371,42 +373,49 @@ async def get_invoice(request: Request, invoice_id: int):
     # （历史缺陷：两次打开中间插入同步，实时重算导致数字漂移）。
     # 包年计算分量（usage_cost/over_limit_* 等，前端 formatRuleDetail 消费）经
     # daily_consumptions 还原，公式与 calculate_items_from_rules 共用
-    # billing._build_package_limited_breakdown，避免两处漂移。
+    # billing._build_package_limited_breakdown，避免两处漂移；窗口口径共用
+    # billing._rule_active_window_cst，跨期结算单不再按整期折算。
     from sqlalchemy import func as sa_func
     from sqlalchemy import select as sa_select
 
     from ...models.daily_consumption import DailyConsumption
-    from ...services.billing import _build_package_limited_breakdown
+    from ...services.billing import (
+        _build_package_limited_breakdown,
+        _compute_deductible_amount,
+        _rule_active_window_cst,
+    )
 
-    period_days = (invoice.period_end.date() - invoice.period_start.date()).days + 1
+    async def _format_package_item(rule) -> dict:
+        """包年 item 的冻结快照组装（含计算分量还原）
 
-    def _format_package_item(rule, total_quantity: Decimal) -> dict:
-        """包年 item 的冻结快照组装（含计算分量还原）"""
+        天数与套餐用量按「规则有效期 ∩ 账期」窗口还原：包年到期日落在账期中间时，
+        明细展示的分量必须与 calculate_items_from_rules 的分段结果同口径，
+        否则详情公式与冻结小计矛盾。
+        """
         limits = rule.package_limits or {}
         base_fee = Decimal(str(limits.get("base_fee", 0) or 0))
+        window = _rule_active_window_cst(rule, invoice.period_start, invoice.period_end)
+        period_days = (window[1] - window[0]).days + 1 if window else 0
         fields: dict = {"base_fee": float(base_fee), "period_days": period_days}
         if not limits.get("is_unlimited"):
+            # 套餐累计订单数：窗口内全部 daily_consumptions.order_count 之和
+            # （与 calculate_items_from_rules 同口径，不限设备类型）
+            total_quantity = Decimal("0")
+            if window is not None:
+                pkg_result = await db.execute(
+                    sa_select(sa_func.coalesce(sa_func.sum(DailyConsumption.order_count), 0)).where(
+                        DailyConsumption.customer_id == invoice.customer_id,
+                        DailyConsumption.consumption_date
+                        >= local_date_to_utc_start(window[0].isoformat()),
+                        DailyConsumption.consumption_date
+                        <= local_date_to_utc_end(window[1].isoformat()),
+                    )
+                )
+                total_quantity = Decimal(str(pkg_result.scalar() or 0))
             fields.update(_build_package_limited_breakdown(base_fee, limits, total_quantity))
         else:
             fields["package_type"] = "unlimited"
         return fields
-
-    # 包年分量还原所需的套餐累计订单数（与 calculate_items_from_rules 同口径：
-    # 账期内全部 daily_consumptions.order_count 之和，不限设备类型）
-    package_total_quantity = Decimal("0")
-    has_package_item = any(
-        i.pricing_rule is not None and i.pricing_rule.pricing_type == "package"
-        for i in invoice.items
-    )
-    if has_package_item:
-        pkg_result = await db.execute(
-            sa_select(sa_func.coalesce(sa_func.sum(DailyConsumption.order_count), 0)).where(
-                DailyConsumption.customer_id == invoice.customer_id,
-                DailyConsumption.consumption_date >= invoice.period_start,
-                DailyConsumption.consumption_date <= invoice.period_end,
-            )
-        )
-        package_total_quantity = Decimal(str(pkg_result.scalar() or 0))
 
     formatted_items = []
     for item in invoice.items:
@@ -436,7 +445,9 @@ async def get_invoice(request: Request, invoice_id: int):
             "order_count": float(item.order_count)
             if item.order_count is not None
             else float(item.quantity),
-            "pricing_type": rule.pricing_type if rule else None,
+            # pricing_type 冻结优先：扣款口径（包年段不扣余额）与详情展示同源，
+            # 规则事后改类型不漂移已生成单；历史行回退规则当前值
+            "pricing_type": item.pricing_type or (rule.pricing_type if rule else None),
             "pricing_rule_id": item.pricing_rule_id,
             "package_type": None,
             "base_fee": None,
@@ -448,9 +459,12 @@ async def get_invoice(request: Request, invoice_id: int):
             "period_days": None,
             "tiers": rule.tiers if rule else None,
         }
-        if rule is not None and rule.pricing_type == "package":
-            entry.update(_format_package_item(rule, package_total_quantity))
+        if entry["pricing_type"] == "package" and rule is not None:
+            entry.update(await _format_package_item(rule))
         formatted_items.append(entry)
+
+    # 本次客户确认将从余额扣减的金额（包年段不扣余额；应扣为 0 时确认即完成）
+    deductible_amount, package_excluded_amount = _compute_deductible_amount(invoice)
 
     return json(
         {
@@ -478,6 +492,9 @@ async def get_invoice(request: Request, invoice_id: int):
                 "discount_reason": invoice.discount_reason,
                 "discount_attachment": invoice.discount_attachment,
                 "final_amount": float(invoice.total_amount - (invoice.discount_amount or 0)),  # pyright: ignore[reportArgumentType]
+                # 实扣口径：包年段不扣余额，减免只冲抵应扣段；与 _execute_deduction 同源
+                "deductible_amount": float(deductible_amount),
+                "package_excluded_amount": float(package_excluded_amount),
                 "status": invoice.status,
                 "items": formatted_items,
                 "approver_id": invoice.approver_id,

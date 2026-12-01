@@ -827,14 +827,45 @@ const handleSingleAction = async (
     'reject-discount': () => {
       openApprovalModal(record, 'reject')
     },
-    confirm: async () => {
-      await doConfirm(record.id)
-      await refreshDetailIfOpen()
+    confirm: () => {
+      // 包年段不扣余额：弹窗必须展示实扣金额，避免把 final_amount 误认为扣款额
+      const deductible = record.deductible_amount
+      const packageExcluded = record.package_excluded_amount ?? 0
+      let content: string
+      if (deductible == null) {
+        content =
+          '客户确认后将自动从余额扣减结算金额（包年段不计入扣款，实际扣减金额以结算单详情为准）。'
+      } else if (deductible <= 0) {
+        content =
+          packageExcluded > 0
+            ? `本单包年段 ${formatCurrency(packageExcluded)} 不扣余额，客户确认后直接完成结算，无需扣款。`
+            : '本单应收金额为 0，客户确认后直接完成结算，无需扣款。'
+      } else if (packageExcluded > 0) {
+        content = `包年段 ${formatCurrency(packageExcluded)} 不扣余额，客户确认后将从余额扣减 ${formatCurrency(deductible)}。`
+      } else {
+        content = `客户确认后将自动从余额扣减 ${formatCurrency(deductible)}。`
+      }
+      Modal.confirm({
+        title: '确认客户确认',
+        content,
+        onOk: async () => {
+          await doConfirm(record.id)
+          await refreshDetailIfOpen()
+        },
+      })
     },
     'retry-deduction': () => {
+      const retryDeductible = record.deductible_amount
+      const retryPackage = record.package_excluded_amount ?? 0
+      const amountText =
+        retryDeductible != null
+          ? retryPackage > 0
+            ? `本次将扣减 ${formatCurrency(retryDeductible)}（包年段 ${formatCurrency(retryPackage)} 不扣余额）`
+            : `将扣除金额 ${formatCurrency(retryDeductible)}`
+          : '将按结算单应扣金额扣除（包年段不计入扣款）'
       Modal.confirm({
         title: '确认重试扣款',
-        content: `确定要对结算单「${record.invoice_no}」重新执行扣款吗？将扣除金额 ${formatCurrency(record.final_amount)}。`,
+        content: `确定要对结算单「${record.invoice_no}」重新执行扣款吗？${amountText}。`,
         onOk: async () => {
           retryingId.value = record.id
           try {

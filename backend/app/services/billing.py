@@ -3,7 +3,7 @@
 import logging
 import random
 import string
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -41,6 +41,7 @@ from ..repository import (
 from ..utils.audit_helpers import create_audit_entry
 from ..utils.tiers import normalize_tiers, validate_tiers_or_raise
 from ..utils.timezone import (
+    CST,
     cst_now,
     cst_today,
     local_date_to_utc_end,
@@ -87,6 +88,53 @@ _INVOICE_ROLLBACK_TARGETS = {
     "pending_ops": "draft",
     "pending_sales": "pending_ops",
 }
+
+
+def _invoice_item_pricing_type(item: InvoiceItem) -> Optional[str]:
+    """明细的计费类型：冻结快照优先，历史行回退规则当前值"""
+    if item.pricing_type:
+        return item.pricing_type
+    rule = item.pricing_rule
+    return rule.pricing_type if rule is not None else None
+
+
+def _invoice_item_amount(item: InvoiceItem) -> Decimal:
+    """明细小计：冻结 subtotal 优先，历史行（F3 迁移前）回退 quantity × unit_price"""
+    if item.subtotal is not None:
+        return Decimal(item.subtotal)
+    return Decimal(item.quantity) * Decimal(item.unit_price)
+
+
+def _compute_deductible_amount(invoice: Invoice) -> Tuple[Decimal, Decimal]:
+    """计算客户确认时应从余额扣减的金额（B 口径：包年明细不扣余额）
+
+    - 包年明细（pricing_type == "package"）只作应收凭据，不扣余额
+    - 减免只冲抵应扣段：应扣 = max(0, 非包年明细合计 - discount_amount)
+      （discount_amount 为负即加价，全额计入应扣段）
+    - 无明细（Excel 导入单只建单头/历史异常单）：回退整单口径
+      total_amount - discount_amount，保持既有行为
+    - 结算账户代扣只影响扣谁的余额，不影响金额口径
+
+    Returns:
+        (应扣金额, 不扣余额的包年段金额)
+    """
+    total_amount = Decimal(invoice.total_amount or 0)
+    discount_amount = Decimal(invoice.discount_amount or 0)
+
+    items = list(invoice.items or [])
+    if not items:
+        return max(Decimal(0), total_amount - discount_amount), Decimal(0)
+
+    package_amount = Decimal(0)
+    deductible_base = Decimal(0)
+    for item in items:
+        amount = _invoice_item_amount(item)
+        if _invoice_item_pricing_type(item) == "package":
+            package_amount += amount
+        else:
+            deductible_base += amount
+
+    return max(Decimal(0), deductible_base - discount_amount), package_amount
 
 
 def _build_package_limited_breakdown(
@@ -150,6 +198,42 @@ def _build_package_limited_breakdown(
         "unit_price": unit_price,
         "subtotal": subtotal,
     }
+
+
+def _rule_active_window_cst(
+    rule: PricingRule, period_start: datetime, period_end: datetime
+) -> tuple[date, date] | None:
+    """计费规则有效期 ∩ 账期的 CST 业务日窗口（闭区间）
+
+    calculate_items_from_rules 分段选规则与 get_invoice 冻结快照的包年分量还原共用，
+    避免两处分段口径漂移。
+
+    period_start/period_end 为 aware UTC（local_date_range_to_utc 输出）。有效期按
+    CST 业务日粒度比较，与创建/导入时的日边界（local_date_to_utc_start/end）以及
+    cost_calc 的按日判定一致：库内 2026-11-20T15:59:59Z 是 CST 11-20 当日有效。
+
+    Returns:
+        (窗口首日, 窗口末日)；与账期无重叠时返回 None。
+    """
+    period_first_day = period_start.astimezone(CST).date()
+    period_last_day = period_end.astimezone(CST).date()
+    effective_day = rule.effective_date.astimezone(CST).date()
+    expiry_day = rule.expiry_date.astimezone(CST).date() if rule.expiry_date is not None else None
+
+    window_start = max(period_first_day, effective_day)
+    window_end = period_last_day if expiry_day is None else min(period_last_day, expiry_day)
+    if window_start > window_end:
+        return None
+    return window_start, window_end
+
+
+def _pick_latest_rule(rules: List[PricingRule]) -> PricingRule:
+    """同一 key 多规则时的确定性选择：生效日期最新 → 创建最早
+
+    与前端 PricingRules.vue「设备精确匹配 → 有效期最新 → 创建最早」的提示一致，
+    消除缺 ORDER BY 时字典 last-wins 的不确定性。
+    """
+    return max(rules, key=lambda r: (r.effective_date, -r.created_at.timestamp()))
 
 
 class BalanceService:
@@ -1331,12 +1415,19 @@ class InvoiceService:
 
         逻辑：
         1. 查询客户在结算周期内的每日用量（按 device_type + layer_type 分组汇总）
-        2. 查询客户生效中的定价规则
-        3. 根据 pricing_type 计算每项费用：
+        2. 查询与账期重叠的生效规则（软删规则不参与）
+        3. 按「规则有效期 ∩ 账期」的 CST 业务日边界把账期切成连续日段
+        4. 每段选出该段内生效的规则（包年优先独占该段，其余按
+           (device_type, layer_type) 精确匹配后回退 (device_type, 'single')）
+        5. 段内用量归属到该段选中的规则，跨段按规则聚合后一次性套公式
+           （阶梯/限量套餐是非线性公式，分段各算会算错）
+        6. 根据 pricing_type 计算每项费用：
            - fixed: 总用量 × 单价
            - tiered: 按阶梯单价计算
-           - package: 按包年规则计算
-        4. 返回 items 列表和总金额
+           - package: 按包年规则的有效期天数与套餐用量计算
+
+        跨期结算单（包年到期日落在账期中间）因此拆成「包年 N 天 + 后续规则」多段，
+        与 daily_consumptions 的按日计费口径一致。
 
         Args:
             customer_id: 客户 ID
@@ -1358,70 +1449,168 @@ class InvoiceService:
         """
         from sqlalchemy import func as sa_func
 
-        # 1. 查询结算周期内的用量汇总（按 device_type + layer_type 分组）
-        usage_stmt = (
-            select(
-                DailyConsumption.device_type,
-                DailyConsumption.layer_type,
-                sa_func.sum(DailyConsumption.order_count).label("total_quantity"),
-                sa_func.sum(DailyConsumption.total_floor_count).label("total_floor_count"),
+        def _usage_stmt(start_dt: datetime, end_dt: datetime):
+            """段内用量汇总（按 device_type + layer_type 分组）"""
+            return (
+                select(
+                    DailyConsumption.device_type,
+                    DailyConsumption.layer_type,
+                    sa_func.sum(DailyConsumption.order_count).label("total_quantity"),
+                    sa_func.sum(DailyConsumption.total_floor_count).label("total_floor_count"),
+                )
+                .where(
+                    DailyConsumption.customer_id == customer_id,
+                    DailyConsumption.consumption_date >= start_dt,
+                    DailyConsumption.consumption_date <= end_dt,
+                )
+                .group_by(DailyConsumption.device_type, DailyConsumption.layer_type)
             )
-            .where(
-                DailyConsumption.customer_id == customer_id,
-                DailyConsumption.consumption_date >= period_start,
-                DailyConsumption.consumption_date <= period_end,
-            )
-            .group_by(DailyConsumption.device_type, DailyConsumption.layer_type)
-        )
-        usage_result = await self.db.execute(usage_stmt)
+
+        # 1. 查询结算周期内的用量汇总
+        usage_result = await self.db.execute(_usage_stmt(period_start, period_end))
         usage_rows = usage_result.all()
 
         if not usage_rows:
             return [], Decimal(0)
 
-        # 2. 查询客户生效中的定价规则
+        # 2. 查询与账期重叠的生效规则（软删规则不参与计费）
         rules_stmt = select(PricingRule).where(
             PricingRule.customer_id == customer_id,
             PricingRule.effective_date <= period_end,
             (PricingRule.expiry_date.is_(None)) | (PricingRule.expiry_date >= period_start),
+            PricingRule.deleted_at.is_(None),
         )
         rules_result = await self.db.execute(rules_stmt)
         pricing_rules = rules_result.scalars().all()
 
-        # 包年规则：与设备/楼层无关，单独处理（同一客户同一时间段只允许一条）
-        package_rules = [r for r in pricing_rules if r.pricing_type == "package"]  # pyright: ignore[reportGeneralTypeIssues]
-        non_package_rules = [
-            r
-            for r in pricing_rules
-            if r.pricing_type != "package"  # pyright: ignore[reportGeneralTypeIssues]
+        # 3. 按规则有效期边界把账期切分为连续 CST 业务日段
+        period_first_day = period_start.astimezone(CST).date()
+        period_last_day = period_end.astimezone(CST).date()
+        day_after_period = period_last_day + timedelta(days=1)
+
+        active_windows: Dict[int, Tuple[date, date]] = {}
+        for rule in pricing_rules:
+            window = _rule_active_window_cst(rule, period_start, period_end)
+            if window is not None:
+                active_windows[rule.id] = window
+
+        boundaries = {period_first_day, day_after_period}
+        for window_start, window_end in active_windows.values():
+            boundaries.add(window_start)
+            boundaries.add(window_end + timedelta(days=1))
+        ordered_boundaries = sorted(
+            day for day in boundaries if period_first_day <= day <= day_after_period
+        )
+        # 边界含全部规则起止日 → 任一规则与某段重叠即完整覆盖该段
+        segments = [
+            (ordered_boundaries[i], ordered_boundaries[i + 1] - timedelta(days=1))
+            for i in range(len(ordered_boundaries) - 1)
         ]
 
-        # 构建规则查找字典：(device_type, layer_type) -> PricingRule
-        # layer_type 为 NULL 时默认为 'single'
-        rules_map: Dict[Tuple[str, str], PricingRule] = {  # pyright: ignore[reportAssignmentType]
-            (r.device_type, r.layer_type or "single"): r for r in non_package_rules
-        }
+        # 4. 逐段归属用量
+        # 包年累计（按规则）：有效天数 / 订单数 / 楼层数
+        package_totals: Dict[int, Dict[str, Any]] = {}
+        # 非包年累计（按 (device_type, layer_type, rule_id)）：订单数 / 楼层数
+        device_totals: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
 
-        # 3. 计算每项费用
+        for seg_start, seg_end in segments:
+            if len(segments) == 1:
+                # 单段（规则有效期覆盖整期）：直接复用整期用量，不额外查询
+                segment_rows = usage_rows
+            else:
+                segment_result = await self.db.execute(
+                    _usage_stmt(
+                        local_date_to_utc_start(seg_start.isoformat()),
+                        local_date_to_utc_end(seg_end.isoformat()),
+                    )
+                )
+                segment_rows = segment_result.all()
+
+            if not segment_rows:
+                continue
+
+            segment_rules = [
+                rule
+                for rule in pricing_rules
+                if (window := active_windows.get(rule.id)) is not None
+                and window[0] <= seg_start
+                and window[1] >= seg_end
+            ]
+            if not segment_rules:
+                # 该段无生效规则：不计费（沿用「无匹配跳过」语义）
+                continue
+
+            # 包年优先：该段由包年规则独占，其余规则不再计算
+            package_candidates = [rule for rule in segment_rules if rule.pricing_type == "package"]
+            if package_candidates:
+                package_rule = _pick_latest_rule(package_candidates)
+                totals = package_totals.setdefault(
+                    package_rule.id,
+                    {
+                        "rule": package_rule,
+                        "days": 0,
+                        "orders": Decimal(0),
+                        "floors": Decimal(0),
+                    },
+                )
+                totals["days"] += (seg_end - seg_start).days + 1
+                totals["orders"] += sum(
+                    (Decimal(str(row.total_quantity or 0)) for row in segment_rows), Decimal(0)
+                )
+                totals["floors"] += sum(
+                    (
+                        Decimal(str(row.total_floor_count or row.total_quantity or 0))
+                        for row in segment_rows
+                    ),
+                    Decimal(0),
+                )
+                continue
+
+            # 非包年：按 (device_type, layer_type) 建段内规则映射，
+            # 同 key 多规则取「生效日期最新 → 创建最早」保证确定性
+            rules_by_key: Dict[Tuple[str, str], List[PricingRule]] = {}
+            for rule in segment_rules:
+                key = (rule.device_type, rule.layer_type or "single")
+                rules_by_key.setdefault(key, []).append(rule)  # pyright: ignore[reportArgumentType]
+            rules_map = {
+                key: _pick_latest_rule(candidates) for key, candidates in rules_by_key.items()
+            }
+
+            for row in segment_rows:
+                device_type = row.device_type
+                layer_type = row.layer_type or "single"
+                # 先尝试精确匹配 (device_type, layer_type)，再回退到 (device_type, 'single')
+                rule = rules_map.get((device_type, layer_type)) or rules_map.get(
+                    (device_type, "single")
+                )
+                if not rule:
+                    # 没有匹配的定价规则，跳过
+                    continue
+                totals = device_totals.setdefault(
+                    (device_type, layer_type, rule.id),  # pyright: ignore[reportArgumentType]
+                    {"rule": rule, "orders": Decimal(0), "floors": Decimal(0)},
+                )
+                totals["orders"] += Decimal(str(row.total_quantity or 0))
+                totals["floors"] += Decimal(str(row.total_floor_count or row.total_quantity or 0))
+
+        # 5. 生成明细：先包年（按生效日期升序），后设备/楼层明细
         items: List[Dict[str, Any]] = []
         total_amount = Decimal(0)
 
-        # 包年规则优先：生成一条包年费用明细（不区分设备/楼层），其余规则不再计算
-        if package_rules:
-            package_rule = package_rules[0]
+        for totals in sorted(
+            package_totals.values(), key=lambda t: (t["rule"].effective_date, t["rule"].id)
+        ):
+            package_rule = totals["rule"]
             package_limits = package_rule.package_limits or {}
             base_fee = Decimal(str(package_limits.get("base_fee", 0)))
             is_unlimited = package_limits.get("is_unlimited", False)
+            total_quantity = totals["orders"]
+            total_floor_count = totals["floors"]
+            package_days = totals["days"]
 
-            total_quantity = sum((Decimal(str(r.total_quantity)) for r in usage_rows), Decimal(0))
-            total_floor_count = sum(
-                Decimal(str(r.total_floor_count or r.total_quantity)) for r in usage_rows
-            )
-
-            # 按日计收：结算周期天数 × 日费
-            period_days = Decimal((period_end.date() - period_start.date()).days + 1)
+            # 按日计收：规则有效期内的天数 × 日费
             daily_fee = (base_fee / Decimal(365)).quantize(Decimal("0.01"))
-            period_base_cost = (daily_fee * period_days).quantize(Decimal("0.01"))
+            period_base_cost = (daily_fee * Decimal(package_days)).quantize(Decimal("0.01"))
 
             if is_unlimited:
                 # 不限量套餐：仅按日计收，不论用量多少
@@ -1437,71 +1626,57 @@ class InvoiceService:
                         "pricing_type": "package",
                         "package_type": "unlimited",
                         "base_fee": float(base_fee),
-                        "period_days": int(period_days),
+                        "period_days": package_days,
                     }
                 )
                 total_amount += period_base_cost
-                return items, total_amount
-            else:
-                # 限量套餐：套餐内按量计收 + 超量另计（分解逻辑与 F4 详情组装共用）
-                # 套餐内费用 = min(实际用量, limit_count) × (base_fee / limit_count)
-                # 超量费用 = max(0, 总订单数 - limit_count) × over_limit_unit_price
-                limit_count = Decimal(str(package_limits.get("limit_count", 0) or 0))
-                breakdown = _build_package_limited_breakdown(
-                    base_fee, package_limits, total_quantity
-                )
+                continue
 
-                if limit_count <= 0:
-                    # limit_count 为 0 时无法计算，返回 0
-                    items.append(
-                        {
-                            "device_type": None,
-                            "layer_type": None,
-                            "quantity": total_quantity,
-                            "order_count": total_quantity,
-                            "unit_price": Decimal(0),
-                            "subtotal": Decimal(0),
-                            "pricing_rule_id": package_rule.id,
-                            "pricing_type": "package",
-                            "base_fee": float(base_fee),
-                            **breakdown,
-                        }
-                    )
-                    return items, total_amount
+            # 限量套餐：套餐内按量计收 + 超量另计（分解逻辑与 F4 详情组装共用）
+            # 套餐内费用 = min(实际用量, limit_count) × (base_fee / limit_count)
+            # 超量费用 = max(0, 总订单数 - limit_count) × over_limit_unit_price
+            limit_count = Decimal(str(package_limits.get("limit_count", 0) or 0))
+            breakdown = _build_package_limited_breakdown(base_fee, package_limits, total_quantity)
 
+            if limit_count <= 0:
+                # limit_count 为 0 时无法计算，返回 0
                 items.append(
                     {
                         "device_type": None,
                         "layer_type": None,
                         "quantity": total_quantity,
                         "order_count": total_quantity,
+                        "unit_price": Decimal(0),
+                        "subtotal": Decimal(0),
                         "pricing_rule_id": package_rule.id,
                         "pricing_type": "package",
-                        "unit_price": breakdown["unit_price"],
-                        "subtotal": breakdown["subtotal"],
-                        **{
-                            k: v
-                            for k, v in breakdown.items()
-                            if k not in ("unit_price", "subtotal")
-                        },
+                        "base_fee": float(base_fee),
+                        **breakdown,
                     }
                 )
-                total_amount += breakdown["subtotal"]
-                return items, total_amount
-
-        for row in usage_rows:
-            device_type = row.device_type
-            layer_type = row.layer_type or "single"
-            total_quantity = Decimal(str(row.total_quantity))
-            total_floor_count = Decimal(str(row.total_floor_count or row.total_quantity))
-
-            # 先尝试精确匹配 (device_type, layer_type)，再回退到 (device_type, 'single')
-            rule = rules_map.get((device_type, layer_type)) or rules_map.get(
-                (device_type, "single")
-            )
-            if not rule:
-                # 没有匹配的定价规则，跳过
                 continue
+
+            items.append(
+                {
+                    "device_type": None,
+                    "layer_type": None,
+                    "quantity": total_quantity,
+                    "order_count": total_quantity,
+                    "pricing_rule_id": package_rule.id,
+                    "pricing_type": "package",
+                    "unit_price": breakdown["unit_price"],
+                    "subtotal": breakdown["subtotal"],
+                    **{k: v for k, v in breakdown.items() if k not in ("unit_price", "subtotal")},
+                }
+            )
+            total_amount += breakdown["subtotal"]
+
+        for (device_type, layer_type, _rule_id), totals in sorted(
+            device_totals.items(), key=lambda kv: (str(kv[0][0]), kv[0][1], kv[0][2])
+        ):
+            rule = totals["rule"]
+            total_quantity = totals["orders"]
+            total_floor_count = totals["floors"]
 
             if rule.pricing_type == "fixed":  # pyright: ignore[reportGeneralTypeIssues]
                 unit_price = Decimal(str(rule.unit_price or 0))
@@ -1723,7 +1898,10 @@ class InvoiceService:
             # 无此键（手工 items/导入）→ None，前端 formatRuleDetail 走「—」分支
             invoice_item = InvoiceItem(
                 invoice_id=invoice.id,
-                device_type=item["device_type"],
+                # 包年明细的 device_type 为 NULL（InvoiceItem.device_type 可空、注释同义）。
+                # 前端 JSON 序列化会丢弃 null 的键（曾把 null 清成 undefined），故用 get
+                # 兜底；硬取 item["device_type"] 会对包年客户生成结算单直接 500。
+                device_type=item.get("device_type"),
                 layer_type=item.get("layer_type"),
                 quantity=Decimal(str(item["quantity"])),
                 unit_price=Decimal(str(item["unit_price"])),
@@ -1732,6 +1910,9 @@ class InvoiceService:
                 multi_floor_pricing_type=item_mfp_type,
                 additional_floor_price=Decimal(str(item_afp)) if item_afp is not None else None,
                 pricing_rule_id=item.get("pricing_rule_id"),
+                # 计费类型冻结落库：扣款口径（包年段不扣余额）据此判定，规则
+                # 事后改 pricing_type 不影响已生成单。手工/导入 items 无该键 → None
+                pricing_type=item.get("pricing_type"),
             )
             self.db.add(invoice_item)
 
@@ -2236,7 +2417,19 @@ class InvoiceService:
         失败时保持 customer_confirmed
         """
         # 事务边界由 consume 自行收敛（见其实现），此处无需预先提交
-        final_amount = invoice.total_amount - (invoice.discount_amount or 0)
+        # B 口径：包年明细只作应收凭据、不扣余额；减免只冲抵应扣段
+        deductible_amount, package_excluded_amount = _compute_deductible_amount(invoice)
+
+        if deductible_amount <= 0:
+            # 应扣为 0（纯包年单/减免覆盖应扣段）：不做结算账户校验、不写消费流水
+            invoice.status = "completed"  # pyright: ignore[reportAttributeAccessIssue]
+            invoice.completed_at = cst_now().strftime("%Y-%m-%d %H:%M:%S")  # pyright: ignore[reportAttributeAccessIssue]
+            invoice.completed_by = user_id  # pyright: ignore[reportAttributeAccessIssue]
+            await self.db.commit()
+            if package_excluded_amount > 0:
+                return True, f"客户确认成功，包年段 ¥{package_excluded_amount} 不扣余额，无需扣款"
+            return True, "客户确认成功，应扣金额为 0，无需扣款"
+
         # 结算账户快照：生成/修改结算单时确定，扣款按快照执行；空=用自身余额
         deduct_customer_id = invoice.settlement_account_id or invoice.customer_id
         if invoice.settlement_account_id is not None:
@@ -2247,7 +2440,7 @@ class InvoiceService:
         try:
             success, message = await balance_service.consume(
                 customer_id=deduct_customer_id,  # pyright: ignore[reportArgumentType]
-                amount=final_amount,  # pyright: ignore[reportArgumentType]
+                amount=deductible_amount,  # pyright: ignore[reportArgumentType]
                 invoice_id=invoice.id,  # pyright: ignore[reportArgumentType]
             )
         except OperationalError:
@@ -2695,7 +2888,7 @@ class InvoiceService:
             if not usage_count:
                 return "本周期内无用量数据"
 
-            # 2. 周期内是否有生效的计费规则（镜像规则查询条件）
+            # 2. 周期内是否有生效的计费规则（镜像规则查询条件，含软删过滤）
             rule_count = await self.db.scalar(
                 select(sa_func.count())
                 .select_from(PricingRule)
@@ -2703,6 +2896,7 @@ class InvoiceService:
                     PricingRule.customer_id == customer_id,
                     PricingRule.effective_date <= period_end,
                     (PricingRule.expiry_date.is_(None)) | (PricingRule.expiry_date >= period_start),
+                    PricingRule.deleted_at.is_(None),
                 )
             )
             if not rule_count:

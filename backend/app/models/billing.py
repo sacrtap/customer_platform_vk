@@ -276,6 +276,12 @@ class InvoiceItem(BaseModel):
         DECIMAL(10, 2), nullable=True, comment="附加层单价冻结快照（多层递增第二层起）"
     )
     pricing_rule_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("pricing_rules.id"))
+    # 计费类型冻结快照（fixed/tiered/package）：扣款口径（包年段不扣余额）依据
+    # 该列判定，规则事后改 pricing_type 不得漂移已生成单的扣款范围。
+    # 历史行（迁移前）为 NULL，判定时回退 item.pricing_rule.pricing_type。
+    pricing_type: Mapped[str | None] = mapped_column(
+        String(20), nullable=True, comment="计费类型冻结快照（fixed/tiered/package）"
+    )
 
     # 关联
     invoice = relationship("Invoice", back_populates="items")
