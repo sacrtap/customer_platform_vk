@@ -303,6 +303,22 @@ export function checkPricingRuleConflict(params: ConflictCheckParams) {
 
 // ==================== 结算单管理 ====================
 
+/** 当前节点待审批人（结算单 / VR 结算单共用，后端实时解析，无快照） */
+export interface PendingApprover {
+  /** 当前节点状态值 */
+  node: string
+  /** 节点中文名（如：运营经理确认 / 销售经理确认 / 减免审批 / 客户确认） */
+  label: string
+  /** customer_ops=客户运营；customer_sales=客户销售；permission_role=角色权限；none=无待办 */
+  assignee_type: 'customer_ops' | 'customer_sales' | 'permission_role' | 'none'
+  user_id?: number | null
+  user_name?: string | null
+  /** 客户负责人节点才有值：该负责人是否具备本节点权限 */
+  has_permission?: boolean | null
+  /** 节点可能卡住的原因（未指定负责人/缺权限），无问题时为 null */
+  warning?: string | null
+}
+
 export interface InvoiceItem {
   id?: number
   device_type?: string
@@ -337,6 +353,8 @@ export interface Invoice {
   customer_sales_manager_id?: number | null
   /** 客户指定的销售经理姓名（列表「销售经理」列展示） */
   customer_sales_manager_name?: string | null
+  /** 当前节点待审批人（后端实时按客户当前运营/销售/角色权限解析） */
+  pending_approver?: PendingApprover | null
   period_start: string
   period_end: string
   total_amount: number

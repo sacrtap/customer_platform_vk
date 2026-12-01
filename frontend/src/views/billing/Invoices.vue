@@ -85,7 +85,7 @@
         :row-key="'id'"
         :row-selection="rowSelectionConfig"
         :row-class="'row-clickable'"
-        :scroll="{ x: 1590 }"
+        :scroll="{ x: 1722 }"
         :storage-key="STORAGE_KEY"
         @page-change="onPageChange"
         @page-size-change="onPageSizeChange"
@@ -106,6 +106,17 @@
 
         <template #customer_sales_manager_name="{ record }">
           <span>{{ (record as Invoice).customer_sales_manager_name || '-' }}</span>
+        </template>
+
+        <template #pending_approver="{ record }">
+          <span
+            class="pending-approver"
+            :class="{ 'has-warning': pendingApproverWarning(record as Invoice) }"
+            :title="pendingApproverWarning(record as Invoice) || undefined"
+          >
+            {{ pendingApproverText(record as Invoice) }}
+            <span v-if="pendingApproverWarning(record as Invoice)" class="warning-mark">!</span>
+          </span>
         </template>
 
         <template #period="{ record }">
@@ -408,6 +419,25 @@ const route = useRoute()
 const userStore = useUserStore()
 const can = (p: string) => userStore.hasPermission(p)
 
+// ===== 当前节点待审批人（后端按客户当前运营/销售实时解析，无快照）=====
+// 变更客户经理后刷新列表即显示新负责人；角色节点用短文案，避免 132px 列宽截断。
+const ROLE_APPROVER_LABELS: Record<string, string> = {
+  减免审批: '减免审批（角色）',
+}
+
+const pendingApproverText = (record: Invoice): string => {
+  const approver = record.pending_approver
+  if (!approver || approver.assignee_type === 'none') return '-'
+  if (approver.assignee_type === 'permission_role') {
+    return ROLE_APPROVER_LABELS[approver.label] || approver.label
+  }
+  return (
+    approver.user_name || (approver.assignee_type === 'customer_ops' ? '未指定运营' : '未指定销售')
+  )
+}
+
+const pendingApproverWarning = (record: Invoice): string => record.pending_approver?.warning || ''
+
 // ===== 经理身份校验（用于列表快捷按钮禁用判断）=====
 // 超级管理员若非该客户指定经理，同样不可操作（与后端校验保持一致）
 const currentUserId = computed(() => userStore.userInfo?.id)
@@ -499,6 +529,8 @@ const columnDefs: ColumnDef[] = [
     ellipsis: true,
     tooltip: true,
   },
+  // 当前节点待审批人：与 VR 结算单同口径（后端按客户当前负责人实时解析）
+  { key: 'pending_approver', title: '当前审批人', width: 132, ellipsis: true, tooltip: true },
   { key: 'period', title: '周期', width: 190 },
   { key: 'total_amount', title: '总金额', width: 104, align: 'right', sortable: true },
   { key: 'discount_amount', title: '减免金额', width: 76, align: 'right' },
@@ -971,6 +1003,24 @@ onMounted(async () => {
 .cust-name {
   font-weight: 600;
   color: var(--ink);
+}
+
+/* 当前审批人：缺权限/未指定负责人时高亮提示（与 VR 结算单列表一致） */
+.pending-approver.has-warning {
+  color: var(--red);
+  font-weight: 600;
+}
+.pending-approver .warning-mark {
+  display: inline-block;
+  min-width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--red);
+  color: white;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
 }
 
 /* 金额 */
