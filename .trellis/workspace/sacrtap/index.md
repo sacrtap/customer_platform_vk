@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 51
-- **Last Active**: 2026-11-10
+- **Total Sessions**: 53
+- **Last Active**: 2026-12-01
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1297 | Active |
+| `journal-1.md` | ~1350 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 53 | 2026-12-01 | 结算单与 VR 结算单支持移除减免 | `6b3941c` | `feature/remove-discount` |
 | 51 | 2026-11-10 | 结算单明细一致性修复终版与多层冻结双口径 | `c811901`, `90ed047`, `88caae6`, `a7966fb` | `fix/invoice-consistency` |
 | 50 | 2026-10-30 | 消耗分析页新增 ERP 系统筛选项 | `7d888f5` | `main` |
 | 49 | 2026-10-26 | 余额管理筛选项首行对齐客户管理（PR #82 已合并） | `2c20d74`, `9498244` | `main` |
