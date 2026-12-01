@@ -141,6 +141,11 @@ export function applyVrDiscount(
   return api.put(`/billing/vr-settlements/${id}/discount`, data)
 }
 
+/** 移除减免（清空减免与审批信息；窗口与修改减免一致） */
+export function removeVrDiscount(id: number) {
+  return api.delete(`/billing/vr-settlements/${id}/discount`)
+}
+
 export function confirmVrSettlement(id: number) {
   return api.post(`/billing/vr-settlements/${id}/confirm`)
 }

@@ -421,6 +421,50 @@ class VrSettlementService:
 
         return True, "减免应用成功"
 
+    async def remove_discount(self, settlement_id: int, user_id: int) -> Tuple[bool, str]:
+        """移除减免（清空减免与减免审批痕迹）
+
+        允许状态与 apply_discount 一致（draft / pending_cs_supervisor / pending_sales）：
+        进入减免审批节点即锁定，与普通结算单保持「移除窗口 = 修改窗口」口径。
+        写入一条金额为 0 的历史记录，保留原减免金额与原因供追溯。
+        """
+        settlement = await self.get_settlement_by_id(settlement_id)
+
+        if not settlement:
+            return False, "结算单不存在"
+
+        if settlement.status not in _DISCOUNT_EDITABLE_STATUSES:  # pyright: ignore[reportGeneralTypeIssues]
+            return False, f"当前状态（{settlement.status}）不允许该操作"
+
+        old_amount = settlement.discount_amount
+        if not old_amount:
+            return False, "当前无减免信息"
+
+        old_reason = settlement.discount_reason or "无说明"
+        now_str = cst_now().strftime("%Y-%m-%d %H:%M:%S")
+
+        settlement.discount_amount = Decimal(0)  # pyright: ignore[reportAttributeAccessIssue]
+        settlement.discount_reason = None  # pyright: ignore[reportAttributeAccessIssue]
+        settlement.discount_attachment = None  # pyright: ignore[reportAttributeAccessIssue]
+        settlement.discount_applied_at = None  # pyright: ignore[reportAttributeAccessIssue]
+        settlement.discount_approver_id = None  # pyright: ignore[reportAttributeAccessIssue]
+        settlement.discount_approved_at = None  # pyright: ignore[reportAttributeAccessIssue]
+        settlement.discount_approval_comment = None  # pyright: ignore[reportAttributeAccessIssue]
+
+        history = VrSettlementDiscountHistory(
+            settlement_id=settlement_id,
+            discount_amount=Decimal(0),
+            discount_reason=f"移除减免（原 ¥{Decimal(old_amount):.2f}：{old_reason}）",
+            discount_attachment=None,
+            applied_at=now_str,
+            applied_by=user_id,
+        )
+        self.db.add(history)
+
+        await self.db.commit()
+
+        return True, "减免已移除"
+
     async def confirm_customer(self, settlement_id: int, user_id: int) -> Tuple[bool, str]:
         """客户确认：pending_customer → customer_confirmed → 自动扣款 → completed
 

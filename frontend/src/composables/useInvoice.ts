@@ -6,6 +6,7 @@ import {
   getInvoiceFileStatus,
   generateInvoice,
   applyDiscount,
+  removeInvoiceDiscount,
   submitInvoice,
   confirmInvoice,
   cancelInvoice,
@@ -290,6 +291,18 @@ export function useInvoice() {
     }
   }
 
+  const doRemoveDiscount = async (invoiceId: number) => {
+    try {
+      await removeInvoiceDiscount(invoiceId)
+      Message.success('减免已移除')
+      await fetchDetail(invoiceId)
+      loadInvoices()
+    } catch (err) {
+      Message.error(errorMessage(err, '移除减免失败'))
+      throw err
+    }
+  }
+
   const doUpdateSettlementAccount = async (invoiceId: number, accountId: number | null) => {
     try {
       await updateInvoiceSettlementAccount(invoiceId, { settlement_account_id: accountId })
@@ -486,6 +499,7 @@ export function useInvoice() {
     pollFileStatus,
     doGenerate,
     doApplyDiscount,
+    doRemoveDiscount,
     doUpdateSettlementAccount,
     doSubmit,
     doConfirm,

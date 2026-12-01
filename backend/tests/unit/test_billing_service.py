@@ -3400,6 +3400,101 @@ class TestInvoiceService_DiscountApproval:
             "cancelled_at 应记 CST 墙钟 01:00；若为 17:00 说明又退回 datetime.now()"
         )
 
+    @pytest.mark.asyncio
+    async def test_remove_discount_clears_fields_and_writes_history(
+        self, invoice_service, mock_db_session
+    ):
+        """移除减免：清空减免与审批七字段，状态不变，写 0 金额历史"""
+        invoice = self._invoice("pending_sales", invoice_id=1, discount_amount=Decimal("100.00"))
+        invoice.discount_reason = "大客户优惠"
+        invoice.discount_attachment = "/uploads/a.pdf"
+        invoice.discount_applied_at = "2026-11-01 10:00:00"
+        invoice.discount_approver_id = 7
+        invoice.discount_approved_at = "2026-11-02 10:00:00"
+        invoice.discount_approval_comment = "同意"
+
+        with patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)):
+            success, message = await invoice_service.remove_discount(invoice_id=1, applied_by=9)
+
+        assert success is True
+        assert message == "减免已移除"
+        assert invoice.discount_amount == Decimal(0)
+        assert invoice.discount_reason is None
+        assert invoice.discount_attachment is None
+        assert invoice.discount_applied_at is None
+        assert invoice.discount_approver_id is None
+        assert invoice.discount_approved_at is None
+        assert invoice.discount_approval_comment is None
+        assert invoice.status == "pending_sales"
+        history = mock_db_session.add.call_args[0][0]
+        assert history.discount_amount == Decimal(0)
+        assert "移除减免" in history.discount_reason
+        assert history.applied_by == 9
+
+    @pytest.mark.asyncio
+    async def test_remove_discount_at_approval_node_reverts_to_pending_sales(self, invoice_service):
+        """减免审批中移除视为撤回申请：对账+销售经理 → pending_sales"""
+        invoice = self._invoice(
+            "pending_discount_approval", invoice_id=1, discount_amount=Decimal("100.00")
+        )
+        customer = self._customer(
+            100, manager_id=1, sales_manager_id=2, require_reconciliation=True
+        )
+
+        with (
+            patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)),
+            patch.object(InvoiceService, "_get_customer", AsyncMock(return_value=customer)),
+        ):
+            success, _ = await invoice_service.remove_discount(invoice_id=1)
+
+        assert success is True
+        assert invoice.status == "pending_sales"
+        assert invoice.discount_amount == Decimal(0)
+
+    @pytest.mark.asyncio
+    async def test_remove_discount_at_approval_node_reverts_to_draft(self, invoice_service):
+        """减免审批中移除：不对账单按正向分流退回 draft"""
+        invoice = self._invoice(
+            "pending_discount_approval", invoice_id=1, discount_amount=Decimal("100.00")
+        )
+        customer = self._customer(
+            100, manager_id=1, sales_manager_id=2, require_reconciliation=False
+        )
+
+        with (
+            patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)),
+            patch.object(InvoiceService, "_get_customer", AsyncMock(return_value=customer)),
+        ):
+            success, _ = await invoice_service.remove_discount(invoice_id=1)
+
+        assert success is True
+        assert invoice.status == "draft"
+
+    @pytest.mark.asyncio
+    async def test_remove_discount_rejects_pending_customer(self, invoice_service, mock_db_session):
+        """客户确认后锁定：不允许移除减免，字段保持不变"""
+        invoice = self._invoice("pending_customer", invoice_id=1, discount_amount=Decimal("100.00"))
+
+        with patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)):
+            success, message = await invoice_service.remove_discount(invoice_id=1)
+
+        assert success is False
+        assert "不能移除减免" in message
+        assert invoice.discount_amount == Decimal("100.00")
+        mock_db_session.add.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_remove_discount_rejects_without_discount(self, invoice_service, mock_db_session):
+        """无减免时移除 → 失败且不写历史"""
+        invoice = self._invoice("draft", invoice_id=1, discount_amount=Decimal("0.00"))
+
+        with patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)):
+            success, message = await invoice_service.remove_discount(invoice_id=1)
+
+        assert success is False
+        assert message == "当前无减免信息"
+        mock_db_session.add.assert_not_called()
+
 
 # ==================== 扣款口径（B 口径：包年段不扣余额） ====================
 

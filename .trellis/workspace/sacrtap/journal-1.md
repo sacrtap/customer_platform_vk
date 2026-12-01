@@ -1326,3 +1326,25 @@ fixture 客户名 10 汉字、新增全列横向溢出断言。
 ### Status
 
 [OK] **Completed**（待 PR #126 CI 通过后合并）
+
+
+## Session 53: 结算单与 VR 结算单支持移除减免
+<!-- trellis-session: v=2 fp=8abe00e75aa6da9e -->
+
+**Date**: 2026-12-01
+**Task**: 结算单与 VR 结算单支持移除减免
+**Branch**: `feature/remove-discount`
+
+### Summary
+
+两端详情抽屉新增移除减免入口，后端 DELETE /discount 清空减免与审批字段并写 0 金额历史；Invoice 审批中移除按正向分流回退；补双模块单测与真实页面验证。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `6b3941c` | feat(billing): 结算单与 VR 结算单支持移除减免 |
+
+### Status
+
+[OK] **Completed**

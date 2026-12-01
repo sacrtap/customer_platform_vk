@@ -158,6 +158,18 @@
           >
             {{ settlement.discount_amount ? '修改减免' : '设置减免' }}
           </button>
+          <!-- 移除减免：与修改减免同一窗口（进入减免审批节点后锁定，需先驳回） -->
+          <button
+            v-if="
+              can('vr_settlement:discount_apply') &&
+              settlement.discount_amount &&
+              ['draft', 'pending_cs_supervisor', 'pending_sales'].includes(settlement.status)
+            "
+            class="btn btn-danger"
+            @click="emit('remove-discount', settlement.id)"
+          >
+            移除减免
+          </button>
           <!-- 客服主管审批 -->
           <button
             v-if="can('vr_settlement:cs_approve') && settlement.status === 'pending_cs_supervisor'"
@@ -286,6 +298,7 @@ const emit = defineEmits<{
   cancel: [id: number]
   delete: [id: number]
   'edit-discount': [id: number]
+  'remove-discount': [id: number]
 }>()
 
 const isVisible = computed({

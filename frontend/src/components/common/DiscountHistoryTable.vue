@@ -15,7 +15,8 @@
           <tr v-for="dh in histories" :key="dh.id">
             <td>{{ dh.applied_at }}</td>
             <td>
-              <span :class="dh.discount_amount > 0 ? 'text-danger' : 'text-success'">
+              <span v-if="dh.discount_amount === 0" class="text-muted">已移除</span>
+              <span v-else :class="dh.discount_amount > 0 ? 'text-danger' : 'text-success'">
                 {{ dh.discount_amount > 0 ? '-' : '+'
                 }}{{ formatCurrency(Math.abs(dh.discount_amount)) }}
               </span>
@@ -108,6 +109,11 @@ defineProps<{
 
 .text-success {
   color: var(--green, #10b981);
+  white-space: nowrap;
+}
+
+.text-muted {
+  color: var(--muted, #94a3b8);
   white-space: nowrap;
 }
 </style>

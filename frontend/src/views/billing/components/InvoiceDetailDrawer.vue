@@ -251,6 +251,20 @@
           >
             {{ invoice.discount_amount ? '修改减免' : '设置减免' }}
           </button>
+          <!-- 移除减免：与修改减免同一窗口；审批节点移除等于撤回减免申请（后端退回确认节点） -->
+          <button
+            v-if="
+              can('billing:discount_apply') &&
+              invoice.discount_amount &&
+              ['draft', 'pending_ops', 'pending_sales', 'pending_discount_approval'].includes(
+                invoice.status
+              )
+            "
+            class="btn btn-danger"
+            @click="emit('remove-discount', invoice.id)"
+          >
+            移除减免
+          </button>
           <!-- 运营经理确认：非指定经理时禁用并提示 -->
           <template v-if="can('billing:ops_approve') && invoice.status === 'pending_ops'">
             <button
@@ -378,6 +392,7 @@ interface InvoiceDrawerEmits {
   (e: 'update:visible', value: boolean): void
   (e: 'submit', id: number): void
   (e: 'edit-discount', id: number): void
+  (e: 'remove-discount', id: number): void
   (e: 'confirm-ops', id: number): void
   (e: 'confirm-sales', id: number): void
   (e: 'rollback', id: number): void
