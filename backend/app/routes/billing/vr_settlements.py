@@ -864,6 +864,53 @@ async def apply_vr_discount(request: Request, settlement_id: int):
     )
 
 
+@billing_bp.delete("/vr-settlements/<settlement_id:int>/discount")
+@auth_required
+@require_permission("vr_settlement:discount_apply")
+async def remove_vr_discount(request: Request, settlement_id: int):
+    """移除减免（清空减免金额/说明/附件及减免审批痕迹）
+
+    允许状态与修改减免一致：draft / pending_cs_supervisor / pending_sales。
+    进入减免审批节点后锁定（与 apply_vr_discount 同窗口）。
+    """
+    db: AsyncSession = request.ctx.db_session
+    user = get_current_user(request)
+    service = VrSettlementService(db)
+
+    settlement_before = await service.get_settlement_by_id(settlement_id)
+    if not settlement_before:
+        return json({"code": ErrorCodes.NOT_FOUND, "message": "结算单不存在"}, status=404)
+
+    denied = await _ensure_settlement_scope(request, settlement_before)
+    if denied is not None:
+        return denied
+
+    success, message = await service.remove_discount(
+        settlement_id=settlement_id,
+        user_id=user["user_id"] if user else 1,
+    )
+
+    if not success:
+        return json({"code": 40001, "message": message}, status=400)
+
+    settlement_after = await service.get_settlement_by_id(settlement_id)
+    await cache_service.invalidate_billing_cache()
+
+    return json(
+        {
+            "code": 0,
+            "message": message,
+            "data": {
+                "discount_amount": 0,
+                "final_amount": float(settlement_after.total_amount)  # pyright: ignore[reportOptionalMemberAccess]
+                if settlement_after
+                else None,
+                "status": settlement_after.status if settlement_after else None,  # pyright: ignore[reportOptionalMemberAccess]
+            },
+        }
+    )
+
+
 @billing_bp.post("/vr-settlements/<settlement_id:int>/confirm")
 @auth_required
 @require_permission("vr_settlement:confirm")

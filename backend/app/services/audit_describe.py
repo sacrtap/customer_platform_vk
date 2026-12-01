@@ -43,6 +43,7 @@ ACTION_LABELS: Dict[str, str] = {
     "confirm_sales_supervisor": "销售主管确认",
     "reject_sales_supervisor": "销售主管驳回",
     "apply_discount": "申请减免",
+    "remove_discount": "移除减免",
     "approve_discount": "通过减免",
     "reject_discount": "驳回减免",
     "generate_batch": "批量生成结算单",

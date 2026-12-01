@@ -325,6 +325,7 @@
       @go-customer="goToCustomer"
       @submit="openSubmitModal(currentDetail!)"
       @edit-discount="openDiscountEditModal(currentDetail!)"
+      @remove-discount="handleRemoveDiscount(currentDetail!)"
       @confirm-ops="handleSingleAction(currentDetail!, 'confirm-ops')"
       @confirm-sales="handleSingleAction(currentDetail!, 'confirm-sales')"
       @rollback="handleSingleAction(currentDetail!, 'rollback')"
@@ -483,6 +484,7 @@ const {
   doRetryDeduction,
   doCancel,
   doDelete,
+  doRemoveDiscount,
   doUpdateSettlementAccount,
   selectedInvoiceIds,
   hasSelected,
@@ -732,6 +734,21 @@ const handleDiscountEditSuccess = async () => {
 const openDiscountEditModal = (record: Invoice) => {
   selectedInvoiceId.value = record.id
   discountEditVisible.value = true
+}
+
+const handleRemoveDiscount = (record: Invoice) => {
+  Modal.confirm({
+    title: '移除减免',
+    content: '移除后减免金额与说明将清空。若该单正在减免审批中，移除将撤回申请并退回确认节点。',
+    okButtonProps: { status: 'danger' },
+    onOk: async () => {
+      try {
+        await doRemoveDiscount(record.id)
+      } catch {
+        // 错误消息已由 useInvoice 统一提示
+      }
+    },
+  })
 }
 
 // ===== 减免审批弹窗 =====

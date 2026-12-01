@@ -82,6 +82,15 @@ def serialize_balance(balance: Any) -> Dict[str, str]:
     }
 
 
+# 减免可编辑状态：设置/修改/移除共用同一窗口，避免前端按钮与后端拒绝口径漂移。
+# pending_discount_approval 属「重新申请/撤回申请」窗口；客户确认后锁定。
+_INVOICE_DISCOUNT_EDITABLE_STATUSES = (
+    "draft",
+    "pending_ops",
+    "pending_sales",
+    "pending_discount_approval",
+)
+
 # 回退目标映射：当前节点 → 上一步。pending_discount_approval 的回退由既有
 # reject_discount 承担（其退回点即上一步，理由必填）；pending_customer 及以后不回退。
 _INVOICE_ROLLBACK_TARGETS = {
@@ -2062,12 +2071,7 @@ class InvoiceService:
         if not invoice:
             return False, "结算单不存在"
 
-        if invoice.status not in [
-            "draft",
-            "pending_ops",
-            "pending_sales",
-            "pending_discount_approval",
-        ]:
+        if invoice.status not in _INVOICE_DISCOUNT_EDITABLE_STATUSES:
             return False, f"当前状态不能修改减免：{invoice.status}"
 
         if discount_amount == 0:  # pyright: ignore[reportGeneralTypeIssues]
@@ -2101,6 +2105,59 @@ class InvoiceService:
         await self.db.commit()
 
         return True, "减免应用成功"
+
+    async def remove_discount(
+        self, invoice_id: int, applied_by: Optional[int] = None
+    ) -> Tuple[bool, str]:
+        """移除减免（清空减免与减免审批痕迹）
+
+        允许状态与 apply_discount 一致（draft / pending_ops / pending_sales /
+        pending_discount_approval）。在 pending_discount_approval 移除视为撤回
+        减免申请：按正向分流对称地退回确认节点，避免审批节点空转。
+        写入一条金额为 0 的历史记录，保留原减免金额与原因供追溯。
+        """
+        invoice = await self.get_invoice_by_id(invoice_id)
+
+        if not invoice:
+            return False, "结算单不存在"
+
+        if invoice.status not in _INVOICE_DISCOUNT_EDITABLE_STATUSES:
+            return False, f"当前状态不能移除减免：{invoice.status}"
+
+        old_amount = invoice.discount_amount
+        if not old_amount:
+            return False, "当前无减免信息"
+
+        old_reason = invoice.discount_reason or "无说明"
+
+        # 减免审批中移除 = 撤回申请：退回点与 reject_discount 的正向分流对称
+        if invoice.status == "pending_discount_approval":
+            customer = await self._get_customer(invoice.customer_id)  # pyright: ignore[reportArgumentType]
+            invoice.status = self._discount_reject_revert_status(customer)  # pyright: ignore[reportAttributeAccessIssue]
+
+        now_str = cst_now().strftime("%Y-%m-%d %H:%M:%S")
+
+        invoice.discount_amount = Decimal(0)  # pyright: ignore[reportAttributeAccessIssue]
+        invoice.discount_reason = None  # pyright: ignore[reportAttributeAccessIssue]
+        invoice.discount_attachment = None  # pyright: ignore[reportAttributeAccessIssue]
+        invoice.discount_applied_at = None  # pyright: ignore[reportAttributeAccessIssue]
+        invoice.discount_approver_id = None  # pyright: ignore[reportAttributeAccessIssue]
+        invoice.discount_approved_at = None  # pyright: ignore[reportAttributeAccessIssue]
+        invoice.discount_approval_comment = None  # pyright: ignore[reportAttributeAccessIssue]
+
+        history = InvoiceDiscountHistory(
+            invoice_id=invoice_id,
+            discount_amount=Decimal(0),
+            discount_reason=f"移除减免（原 ¥{Decimal(old_amount):.2f}：{old_reason}）",
+            discount_attachment=None,
+            applied_at=now_str,
+            applied_by=applied_by,
+        )
+        self.db.add(history)
+
+        await self.db.commit()
+
+        return True, "减免已移除"
 
     async def update_settlement_account(
         self, invoice_id: int, settlement_account_id: Optional[int]

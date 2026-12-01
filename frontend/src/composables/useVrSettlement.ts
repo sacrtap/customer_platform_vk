@@ -10,6 +10,7 @@ import {
   approveDiscount,
   rejectDiscount,
   applyVrDiscount,
+  removeVrDiscount,
   confirmVrSettlement,
   retryVrDeduction,
   cancelVrSettlement,
@@ -221,6 +222,18 @@ export function useVrSettlement() {
     }
   }
 
+  const doRemoveDiscount = async (id: number) => {
+    try {
+      await removeVrDiscount(id)
+      Message.success('减免已移除')
+      await fetchVrDetail(id)
+      loadVrSettlements()
+    } catch (err) {
+      Message.error(errorMessage(err, '移除减免失败'))
+      throw err
+    }
+  }
+
   const doConfirm = async (id: number) => {
     try {
       await confirmVrSettlement(id)
@@ -319,6 +332,7 @@ export function useVrSettlement() {
     doRejectDiscount,
     doRollback,
     doApplyDiscount,
+    doRemoveDiscount,
     doConfirm,
     doRetryDeduction,
     doCancel,

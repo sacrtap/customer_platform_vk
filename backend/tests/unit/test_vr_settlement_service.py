@@ -429,6 +429,61 @@ class TestDiscount:
         assert isinstance(history, VrSettlementDiscountHistory)
         assert history.discount_amount == Decimal("100")
 
+    @pytest.mark.asyncio
+    async def test_remove_discount_clears_fields_and_writes_history(self, service, mock_db_session):
+        """移除减免：清空减免与审批七字段，写 0 金额历史"""
+        settlement = _settlement(
+            status="pending_sales",
+            discount_amount=Decimal("100"),
+            discount_reason="大客户优惠",
+            discount_attachment="/uploads/p.pdf",
+            discount_applied_at="2026-11-01 10:00:00",
+            discount_approver_id=7,
+            discount_approved_at="2026-11-02 10:00:00",
+            discount_approval_comment="同意",
+        )
+        mock_db_session.execute = AsyncMock(return_value=_result(scalar_one=settlement))
+        ok, message = await service.remove_discount(1, user_id=9)
+
+        assert ok is True
+        assert message == "减免已移除"
+        assert settlement.discount_amount == Decimal(0)
+        assert settlement.discount_reason is None
+        assert settlement.discount_attachment is None
+        assert settlement.discount_applied_at is None
+        assert settlement.discount_approver_id is None
+        assert settlement.discount_approved_at is None
+        assert settlement.discount_approval_comment is None
+        assert settlement.status == "pending_sales"
+        history = mock_db_session.add.call_args[0][0]
+        assert isinstance(history, VrSettlementDiscountHistory)
+        assert history.discount_amount == Decimal(0)
+        assert "移除减免" in history.discount_reason
+        assert history.applied_by == 9
+
+    @pytest.mark.asyncio
+    async def test_remove_discount_locked_at_discount_approval(self, service, mock_db_session):
+        """进入减免审批节点即锁定：不允许移除，字段保持不变"""
+        settlement = _settlement(status="pending_discount_approval", discount_amount=Decimal("100"))
+        mock_db_session.execute = AsyncMock(return_value=_result(scalar_one=settlement))
+        ok, msg = await service.remove_discount(1, user_id=1)
+
+        assert ok is False
+        assert "不允许该操作" in msg
+        assert settlement.discount_amount == Decimal("100")
+        mock_db_session.add.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_remove_discount_rejects_without_discount(self, service, mock_db_session):
+        """无减免时移除 → 失败且不写历史"""
+        settlement = _settlement(status="draft", discount_amount=Decimal("0"))
+        mock_db_session.execute = AsyncMock(return_value=_result(scalar_one=settlement))
+        ok, msg = await service.remove_discount(1, user_id=1)
+
+        assert ok is False
+        assert msg == "当前无减免信息"
+        mock_db_session.add.assert_not_called()
+
 
 # ==================== 扣款 ====================
 

@@ -130,6 +130,61 @@ describe('VR 结算单详情 - 减免提交窗口', () => {
   })
 })
 
+describe('VR 结算单详情 - 移除减免', () => {
+  const withDiscount = {
+    ...baseSettlement,
+    discount_amount: 100,
+    discount_reason: '大客户优惠',
+  }
+
+  function removeButton(wrapper: VueWrapper) {
+    return wrapper.findAll('button').find((b) => b.text() === '移除减免')
+  }
+
+  it('有减免且处于可编辑窗口（pending_sales）时渲染「移除减免」，点击 emit id', async () => {
+    const w = mountDrawer(withDiscount)
+    const btn = removeButton(w)
+    expect(btn).toBeDefined()
+    await btn!.trigger('click')
+    expect(w.emitted('remove-discount')?.[0]).toEqual([1])
+  })
+
+  it('无减免时不渲染「移除减免」', () => {
+    expect(removeButton(mountDrawer(baseSettlement))).toBeUndefined()
+  })
+
+  it('减免审批中（pending_discount_approval）不渲染「移除减免」', () => {
+    const w = mountDrawer({ ...withDiscount, status: 'pending_discount_approval' })
+    expect(removeButton(w)).toBeUndefined()
+  })
+
+  it('无 vr_settlement:discount_apply 权限时不渲染「移除减免」', () => {
+    permissionState.allowDiscountApply = false
+    try {
+      expect(removeButton(mountDrawer(withDiscount))).toBeUndefined()
+    } finally {
+      permissionState.allowDiscountApply = true
+    }
+  })
+
+  it('减免历史中金额 0 的记录显示「已移除」而非 +¥0.00', () => {
+    const w = mountDrawer({
+      ...baseSettlement,
+      discount_history: [
+        {
+          id: 2,
+          discount_amount: 0,
+          discount_reason: '移除减免（原 ¥100.00：主管审批前补充减免）',
+          applied_at: '2026-11-04T10:00:00',
+          applied_by_name: '李四',
+        },
+      ],
+    })
+    expect(w.text()).toContain('已移除')
+    expect(w.text()).not.toContain('+¥0.00')
+  })
+})
+
 describe('VR 结算单详情 - 客户确认按钮身份门禁', () => {
   const pendingCustomer = {
     ...baseSettlement,

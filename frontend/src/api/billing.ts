@@ -576,6 +576,11 @@ export function applyDiscount(invoiceId: number, data: ApplyDiscountParams) {
   return api.put(`/billing/invoices/${invoiceId}/discount`, data)
 }
 
+/** 移除减免（清空减免与审批信息；审批中移除会退回确认节点） */
+export function removeInvoiceDiscount(invoiceId: number) {
+  return api.delete(`/billing/invoices/${invoiceId}/discount`)
+}
+
 /** 修改结算单结算账户（代扣余额对象），null=清空用客户自身余额 */
 export function updateInvoiceSettlementAccount(
   id: number,

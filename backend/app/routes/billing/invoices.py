@@ -1120,6 +1120,101 @@ async def apply_discount(request: Request, invoice_id: int):
     )
 
 
+@billing_bp.delete("/invoices/<invoice_id:int>/discount")
+@auth_required
+@require_permission("billing:discount_apply")
+async def remove_discount(request: Request, invoice_id: int):
+    """移除减免（清空减免金额/说明/附件及减免审批痕迹）
+
+    允许状态与修改减免一致：draft / pending_ops / pending_sales /
+    pending_discount_approval。审批节点移除视为撤回减免申请，
+    按正向分流退回确认节点（销售确认/运营确认/草稿）。
+    """
+    db: AsyncSession = request.ctx.db_session
+    user = get_current_user(request)
+
+    invoice_service = InvoiceService(InvoiceRepository(db), PricingRepository(db))
+
+    invoice_before = await invoice_service.get_invoice_by_id(invoice_id)
+    if not invoice_before:
+        return json({"code": ErrorCodes.NOT_FOUND, "message": "结算单不存在"}, status=404)
+
+    # 数据可见性（服务端强制）：无 customers:view_all 时仅可操作自己负责客户的结算单
+    denied = await _ensure_invoice_scope(request, invoice_before)
+    if denied is not None:
+        return denied
+
+    old_snapshot = {
+        "status": invoice_before.status,
+        "discount_amount": float(invoice_before.discount_amount)
+        if invoice_before.discount_amount
+        else 0,
+        "discount_reason": invoice_before.discount_reason,
+        "discount_attachment": invoice_before.discount_attachment,
+    }
+
+    success, message = await invoice_service.remove_discount(
+        invoice_id=invoice_id,
+        applied_by=user.get("user_id") if user else None,
+    )
+
+    if not success:
+        return json({"code": 40001, "message": message}, status=400)
+
+    # 结算单减免后清除相关缓存
+    await cache_service.invalidate_billing_cache()
+
+    invoice_after = await invoice_service.get_invoice_by_id(invoice_id)
+    if invoice_after is None:
+        return json({"code": ErrorCodes.NOT_FOUND, "message": "结算单不存在"}, status=404)
+
+    await create_audit_entry(
+        db_session=db,
+        user_id=user.get("user_id") if user else None,
+        action="remove_discount",
+        module="billing",
+        record_id=invoice_id,
+        record_type="invoice",
+        changes={
+            "old": old_snapshot,
+            "new": {
+                "status": invoice_after.status,
+                "discount_amount": 0,
+                "discount_reason": None,
+                "discount_attachment": None,
+            },
+        },
+        operation_type="standard",
+        ip_address=request.headers.get(
+            "x-real-ip", request.headers.get("x-forwarded-for", request.ip)
+        ),
+        auto_commit=True,
+    )
+
+    # 如果明细文件已生成，重新生成以更新合计 sheet 中的减免相关数值
+    if invoice_after.detail_file_status == "completed":
+        try:
+            await _trigger_detail_generation(request, invoice_id)
+        except Exception:
+            pass  # 重新生成失败不影响减免移除结果
+
+    return json(
+        {
+            "code": 0,
+            "message": message,
+            "data": {
+                "id": invoice_after.id,
+                "discount_amount": 0,
+                "discount_reason": None,
+                "discount_attachment": None,
+                "discount_applied_at": None,
+                "final_amount": float(invoice_after.total_amount),
+                "status": invoice_after.status,
+            },
+        }
+    )
+
+
 @billing_bp.put("/invoices/<invoice_id:int>/settlement-account")
 @auth_required
 @require_permission("billing:edit")

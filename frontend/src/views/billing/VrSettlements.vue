@@ -325,6 +325,7 @@
       @cancel="handleSingleAction(currentDetail!, 'cancel')"
       @delete="handleSingleAction(currentDetail!, 'delete')"
       @edit-discount="openDiscountModal(currentDetail!)"
+      @remove-discount="handleRemoveDiscount(currentDetail!)"
     />
     <!-- 创建结算单弹窗 -->
     <VrSettlementCreateModal v-model:visible="createModalVisible" @success="handleCreateSuccess" />
@@ -439,6 +440,7 @@ const {
   doRetryDeduction,
   doCancel,
   doDelete,
+  doRemoveDiscount,
 } = useVrSettlement()
 
 const drawerVisible = ref(false)
@@ -549,6 +551,21 @@ const viewSettlement = async (record: VrSettlement) => {
 const openDiscountModal = (record: VrSettlement) => {
   selectedSettlementId.value = record.id
   discountModalVisible.value = true
+}
+
+const handleRemoveDiscount = (record: VrSettlement) => {
+  Modal.confirm({
+    title: '移除减免',
+    content: '移除后减免金额与说明将清空，最终结算金额恢复为总金额。',
+    okButtonProps: { status: 'danger' },
+    onOk: async () => {
+      try {
+        await doRemoveDiscount(record.id)
+      } catch {
+        // 错误消息已由 useVrSettlement 统一提示
+      }
+    },
+  })
 }
 
 const openApprovalModal = (record: VrSettlement, mode: 'approve' | 'reject') => {
