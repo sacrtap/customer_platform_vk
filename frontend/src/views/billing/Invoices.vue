@@ -699,13 +699,22 @@ const goToCustomer = (id: number) => router.push(`/customers/${id}`)
 const { exporting, run: runExport } = useExportAction({
   exportApi: exportInvoices,
   filename: () => {
+    const monthPart = filters.period_month ? `_${filters.period_month}` : ''
     const statusPart = filters.status ? `_${filters.status}` : ''
-    return `结算单${statusPart}_${new Date().toISOString().slice(0, 10)}.xlsx`
+    return `结算单${monthPart}${statusPart}_${new Date().toISOString().slice(0, 10)}.xlsx`
   },
 })
 const handleExport = () => {
-  const params: Record<string, unknown> = {}
+  // 与列表同一筛选口径：导出必须是「当前筛选到的这批」，不能只带状态
+  type ExportParams = NonNullable<Parameters<typeof exportInvoices>[0]>
+  const params: ExportParams = {}
+  if (filters.keyword) params.keyword = filters.keyword
   if (filters.status) params.status = filters.status
+  if (filters.industry_type) params.industry_type = filters.industry_type
+  if (filters.erp_system) params.erp_system = filters.erp_system
+  if (filters.manager_id) params.manager_id = filters.manager_id
+  if (filters.sales_manager_id) params.sales_manager_id = filters.sales_manager_id
+  if (filters.period_month) params.period_month = filters.period_month
   return runExport(params)
 }
 

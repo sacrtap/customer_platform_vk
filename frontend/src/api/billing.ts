@@ -438,6 +438,7 @@ export function getInvoices(params?: {
   erp_system?: string
   manager_id?: string
   sales_manager_id?: string
+  period_month?: string
   page?: number
   page_size?: number
 }) {
@@ -669,9 +670,13 @@ export function getRecentInvoices(limit: number = 10) {
 // 导出结算单（传递筛选条件，与后端 /billing/invoices/export 端点参数对齐）
 export function exportInvoices(params?: {
   customer_id?: number
+  keyword?: string
   status?: string
-  start_date?: string
-  end_date?: string
+  period_month?: string
+  industry_type?: string
+  erp_system?: string
+  manager_id?: string
+  sales_manager_id?: string
 }) {
   // 同步 openpyxl 写盘，大导出会超过全局 15s 超时
   return fetchExport('/billing/invoices/export', params)

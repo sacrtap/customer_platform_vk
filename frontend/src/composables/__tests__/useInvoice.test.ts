@@ -235,6 +235,42 @@ describe('useInvoice - 经理筛选参数', () => {
   })
 })
 
+describe('useInvoice - 月份筛选参数', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGetInvoices.mockResolvedValue({
+      data: { list: [], total: 0 },
+    })
+  })
+
+  it('defaultFilters 包含 period_month 空串', () => {
+    const { filters } = useInvoice()
+    expect(filters.period_month).toBe('')
+  })
+
+  it('loadInvoices 在 filters.period_month 非空时 params 含 period_month', async () => {
+    const { filters, loadInvoices } = useInvoice()
+    filters.period_month = '2026-11'
+    await loadInvoices()
+    const callArgs = mockGetInvoices.mock.calls.at(-1)?.[0] as Record<string, unknown>
+    expect(callArgs.period_month).toBe('2026-11')
+  })
+
+  it('loadInvoices 在月份为空时不发送 period_month', async () => {
+    const { loadInvoices } = useInvoice()
+    await loadInvoices()
+    const callArgs = mockGetInvoices.mock.calls.at(-1)?.[0] as Record<string, unknown>
+    expect(callArgs.period_month).toBeUndefined()
+  })
+
+  it('handleReset 清空月份筛选', async () => {
+    const { filters, handleReset } = useInvoice()
+    filters.period_month = '2026-11'
+    handleReset()
+    expect(filters.period_month).toBe('')
+  })
+})
+
 describe('useInvoice - 批量选择', () => {
   beforeEach(() => {
     vi.clearAllMocks()

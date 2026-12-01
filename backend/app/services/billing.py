@@ -58,6 +58,23 @@ _DB_BUSY_MESSAGE = "数据库繁忙，请稍后重试"
 NUMERIC_12_2_MAX = Decimal("9999999999.99")
 
 
+def _month_utc_bounds(month_start: date) -> tuple[datetime, datetime]:
+    """CST 自然月 → [月初, 次月初) 的 aware UTC 边界。
+
+    Invoice.period_start / period_end 以 aware UTC 存储（写入经
+    local_date_range_to_utc），所以月份筛选必须同样按 CST 换算后再比较；
+    直接拿 date 与 timestamptz 比较会按 PG 会话时区解释，边界偏移 8 小时。
+
+    month_start 必须是某月 1 日（调用方由 YYYY-MM 解析得出）。
+    """
+    first = month_start.replace(day=1)
+    next_first = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+    return (
+        local_date_to_utc_start(first.isoformat()),
+        local_date_to_utc_start(next_first.isoformat()),
+    )
+
+
 class RechargeRevokeError(Exception):
     """充值撤销的业务拒绝，携带对外 HTTP 状态码
 
@@ -1930,39 +1947,27 @@ class InvoiceService:
 
         return invoice
 
-    async def get_invoices(
+    def _apply_invoice_filters(
         self,
+        stmt: Any,
+        *,
         customer_id: Optional[int] = None,
         keyword: Optional[str] = None,
         status: Optional[str] = None,
         period_start: Optional[datetime] = None,
         period_end: Optional[datetime] = None,
-        page: int = 1,
-        page_size: int = 20,
-        sort_by: str = "",
-        sort_order: str = "desc",
+        period_month: Optional[date] = None,
         industry_type: Optional[str] = None,
         erp_system: Optional[str] = None,
         manager_id: Optional[int] = None,
         sales_manager_id: Optional[int] = None,
         mine_user_id: Optional[int] = None,
-    ) -> Tuple[List[Invoice], int]:
-        """获取结算单列表（支持服务端排序）
+    ) -> Any:
+        """把列表与导出共用的筛选条件追加到 stmt（调用方已 inner join Customer）。
 
-        mine_user_id: 数据可见性约束（服务端强制）。非 None 时仅返回该用户
-        （作为运营经理或销售经理）负责客户的结算单。
+        抽出单一入口，保证「列表看到的」与「导出的」永远同一口径：新增筛选
+        条件只改这里，避免导出漏条件、出现筛选后仍导出全量的割裂。
         """
-        stmt = (
-            select(Invoice)
-            .options(
-                selectinload(Invoice.items),
-                selectinload(Invoice.customer),
-                selectinload(Invoice.settlement_account),
-            )
-            .join(Customer, Invoice.customer_id == Customer.id)
-            .where(Invoice.deleted_at.is_(None), Customer.deleted_at.is_(None))
-        )
-
         if customer_id:
             stmt = stmt.where(Invoice.customer_id == customer_id)
         if keyword:
@@ -1988,6 +1993,15 @@ class InvoiceService:
             stmt = stmt.where(Invoice.period_start >= period_start)
         if period_end:
             stmt = stmt.where(Invoice.period_end <= period_end)
+        if period_month:
+            # 月份筛选 = 周期开始日落在该 CST 自然月内（[月初, 次月初)）。
+            # 与列表「周期」列左端一致；跨月账期只归属开始月，不会在两个月重复出现，
+            # 导出统计因此不会重复计数。
+            month_start_utc, next_month_utc = _month_utc_bounds(period_month)
+            stmt = stmt.where(
+                Invoice.period_start >= month_start_utc,
+                Invoice.period_start < next_month_utc,
+            )
         if mine_user_id:
             stmt = stmt.where(
                 or_(
@@ -1995,6 +2009,56 @@ class InvoiceService:
                     Customer.sales_manager_id == mine_user_id,
                 )
             )
+        return stmt
+
+    async def get_invoices(
+        self,
+        customer_id: Optional[int] = None,
+        keyword: Optional[str] = None,
+        status: Optional[str] = None,
+        period_start: Optional[datetime] = None,
+        period_end: Optional[datetime] = None,
+        period_month: Optional[date] = None,
+        page: int = 1,
+        page_size: int = 20,
+        sort_by: str = "",
+        sort_order: str = "desc",
+        industry_type: Optional[str] = None,
+        erp_system: Optional[str] = None,
+        manager_id: Optional[int] = None,
+        sales_manager_id: Optional[int] = None,
+        mine_user_id: Optional[int] = None,
+    ) -> Tuple[List[Invoice], int]:
+        """获取结算单列表（支持服务端排序）
+
+        mine_user_id: 数据可见性约束（服务端强制）。非 None 时仅返回该用户
+        （作为运营经理或销售经理）负责客户的结算单。
+        period_month: 按周期开始日所在 CST 自然月筛选（如 2026-11）。
+        """
+        stmt = (
+            select(Invoice)
+            .options(
+                selectinload(Invoice.items),
+                selectinload(Invoice.customer),
+                selectinload(Invoice.settlement_account),
+            )
+            .join(Customer, Invoice.customer_id == Customer.id)
+            .where(Invoice.deleted_at.is_(None), Customer.deleted_at.is_(None))
+        )
+        stmt = self._apply_invoice_filters(
+            stmt,
+            customer_id=customer_id,
+            keyword=keyword,
+            status=status,
+            period_start=period_start,
+            period_end=period_end,
+            period_month=period_month,
+            industry_type=industry_type,
+            erp_system=erp_system,
+            manager_id=manager_id,
+            sales_manager_id=sales_manager_id,
+            mine_user_id=mine_user_id,
+        )
 
         # 总数
         count_stmt = select(func.count()).select_from(stmt.subquery())
@@ -2025,6 +2089,40 @@ class InvoiceService:
         invoices = result.scalars().unique().all()
 
         return list(invoices), total  # pyright: ignore[reportReturnType]
+
+    async def get_invoices_for_export(
+        self,
+        customer_id: Optional[int] = None,
+        keyword: Optional[str] = None,
+        status: Optional[str] = None,
+        period_month: Optional[date] = None,
+        industry_type: Optional[str] = None,
+        erp_system: Optional[str] = None,
+        manager_id: Optional[int] = None,
+        sales_manager_id: Optional[int] = None,
+        mine_user_id: Optional[int] = None,
+    ) -> List[Invoice]:
+        """导出用结算单全量查询（无分页），与列表共用同一筛选口径。"""
+        stmt = (
+            select(Invoice)
+            .options(selectinload(Invoice.customer))
+            .join(Customer, Invoice.customer_id == Customer.id)
+            .where(Invoice.deleted_at.is_(None), Customer.deleted_at.is_(None))
+        )
+        stmt = self._apply_invoice_filters(
+            stmt,
+            customer_id=customer_id,
+            keyword=keyword,
+            status=status,
+            period_month=period_month,
+            industry_type=industry_type,
+            erp_system=erp_system,
+            manager_id=manager_id,
+            sales_manager_id=sales_manager_id,
+            mine_user_id=mine_user_id,
+        )
+        result = await self.db.execute(stmt.order_by(Invoice.created_at.desc()))
+        return list(result.scalars().unique().all())
 
     async def get_invoice_by_id(self, invoice_id: int) -> Optional[Invoice]:
         """获取结算单详情

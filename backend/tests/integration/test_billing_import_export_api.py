@@ -2153,3 +2153,69 @@ async def test_export_batch_generate_result_forbidden_without_permission(test_cl
             headers={"Authorization": f"Bearer {auth_token}"},
         )
     assert response.status == 403
+
+
+# ==================== 结算单导出筛选联动 ====================
+
+
+@pytest.mark.asyncio
+async def test_export_invoices_follows_period_month(test_client, auth_token, db_session):
+    """结算单导出与列表同一筛选口径：period_month 只导出周期开始于该月的单据
+
+    回归：导出曾只接受 status，其余筛选条件被忽略；列表加上月份筛选后若导出
+    仍走独立查询，会出现「列表筛了、导出全量」的割裂。
+    """
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    cid = 98000 + abs(hash(uuid.uuid4().hex[:8])) % 10000
+
+    db_session.execute(
+        text("""
+        INSERT INTO customers (id, company_id, name, account_type,
+                               settlement_cycle, settlement_type, created_at, updated_at)
+        VALUES (:id, :id, :name, 'enterprise', 'monthly', 'prepaid', NOW(), NOW())
+        """),
+        {"id": cid, "name": f"导出月份筛选_{cid}"},
+    )
+    for no, start, end in [
+        ("INV-EXPORT-MONTH-JAN", "2026-01-01T00:00:00+08:00", "2026-01-31T23:59:59+08:00"),
+        ("INV-EXPORT-MONTH-FEB", "2026-02-01T00:00:00+08:00", "2026-02-28T23:59:59+08:00"),
+    ]:
+        db_session.execute(
+            text("""
+            INSERT INTO invoices (invoice_no, customer_id, period_start, period_end,
+                                  total_amount, discount_amount, status, is_auto_generated,
+                                  detail_file_status, created_at, updated_at)
+            VALUES (:no, :cid, :start, :end, 100, 0, 'draft', FALSE,
+                    'pending', NOW(), NOW())
+            """),
+            {"no": no, "cid": cid, "start": start, "end": end},
+        )
+    db_session.commit()
+
+    async def _export(**params: str) -> set[str]:
+        _request, response = await test_client.get(
+            "/api/v1/billing/invoices/export",
+            params={"customer_id": cid, **params},
+            headers=headers,
+        )
+        assert response.status == 200, response.json
+        ws = load_workbook(io.BytesIO(response.body)).active
+        return {
+            str(row[0])
+            for row in ws.iter_rows(min_row=2, values_only=True)
+            if row[0] and str(row[0]).startswith("INV-EXPORT-MONTH")
+        }
+
+    assert await _export(period_month="2026-01") == {"INV-EXPORT-MONTH-JAN"}
+    assert await _export(period_month="2026-02") == {"INV-EXPORT-MONTH-FEB"}
+    # 不选月份：该客户全部单据
+    assert await _export() == {"INV-EXPORT-MONTH-JAN", "INV-EXPORT-MONTH-FEB"}
+
+    # 非法月份格式必须 400，不能静默导出全量
+    _request, response = await test_client.get(
+        "/api/v1/billing/invoices/export",
+        params={"customer_id": cid, "period_month": "2026-1"},
+        headers=headers,
+    )
+    assert response.status == 400
+    assert response.json["code"] == 40001
