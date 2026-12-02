@@ -1,5 +1,5 @@
 import api from './index'
-import type { PricePolicy } from '@/types'
+import type { ApiResponse, PricePolicy } from '@/types'
 
 export interface CustomerCreate {
   company_id: number
@@ -184,4 +184,19 @@ export function getKpiStats(params?: {
 // 获取行业类型字典
 export function getIndustryTypes() {
   return api.get('/dicts/industry_types')
+}
+
+// ─── 全局搜索 ───────────────────────────────────────────────────
+
+export interface CustomerSearchItem {
+  id: number
+  name: string
+  company_id: number
+}
+
+/** 全局搜索客户（轻量：仅 id/name/company_id，不做列表重聚合） */
+export function searchCustomers(keyword: string, limit = 8) {
+  return api.get('/customers/search', {
+    params: { keyword, limit },
+  }) as unknown as Promise<ApiResponse<{ list: CustomerSearchItem[] }>>
 }

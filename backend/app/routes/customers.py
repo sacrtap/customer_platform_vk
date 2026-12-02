@@ -332,6 +332,46 @@ async def list_customers(request: Request):
     return json(result)
 
 
+@customers_bp.get("/search")
+@auth_required
+@require_permission("customers:view")
+async def search_customers(request: Request):
+    """
+    全局搜索客户（轻量）
+
+    Query:
+    - keyword: 客户名称 / 公司 ID（空串直接返回空列表）
+    - limit: 返回条数，默认 8，最大 20
+
+    仅返回 id/name/company_id，避免列表接口的健康度、套餐、近 30 天消耗聚合。
+    数据范围由 customer_scope_user_id 强制：无 customers:view_all 时只返回本人负责客户。
+    """
+    keyword = (request.args.get("keyword") or "").strip()
+    if not keyword:
+        return json({"code": 0, "message": "success", "data": {"list": []}})
+
+    try:
+        limit = int(request.args.get("limit", 8))
+    except (TypeError, ValueError):
+        limit = 8
+    limit = max(1, min(limit, 20))
+
+    scope_user_id = await customer_scope_user_id(request)
+    db_session: AsyncSession = request.ctx.db_session
+    service = CustomerService(db_session)
+    rows = await service.search_customers_light(keyword, limit, scope_user_id)
+
+    return json(
+        {
+            "code": 0,
+            "message": "success",
+            "data": {
+                "list": [{"id": row[0], "name": row[1], "company_id": row[2]} for row in rows]
+            },
+        }
+    )
+
+
 @customers_bp.get("/kpi-stats")
 @auth_required
 @require_permission("customers:view")

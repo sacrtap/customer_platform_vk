@@ -6,7 +6,7 @@ import re
 from datetime import date, datetime
 from typing import Any, List, Optional, Tuple, Union
 
-from sqlalchemy import String, and_, cast, func, or_, select
+from sqlalchemy import String, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, selectinload
 
@@ -235,6 +235,55 @@ class CustomerService:
                 selectinload(Customer.settlement_account),
             ],
         )
+
+    async def search_customers_light(
+        self, keyword: str, limit: int, scope_user_id: int | None = None
+    ) -> List[Tuple[int, str, int]]:
+        """全局搜索轻量查询：仅返回 (id, name, company_id)。
+
+        与列表接口（get_all_customers）分离，避免为联想搜索触发健康度、
+        套餐余额、近 30 天消耗等聚合查询。
+        """
+        escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        prefix_pattern = f"{escaped.lower()}%"
+
+        stmt = (
+            select(Customer.id, Customer.name, Customer.company_id)
+            .where(
+                Customer.deleted_at.is_(None),
+                or_(
+                    Customer.name.ilike(pattern, escape="\\"),
+                    cast(Customer.company_id, String).ilike(pattern, escape="\\"),
+                ),
+            )
+            .order_by(
+                # 名称完全匹配 > 名称前缀匹配 > 其余（含公司 ID 命中）
+                case(
+                    (func.lower(Customer.name) == keyword.lower(), 0),
+                    (func.lower(Customer.name).like(prefix_pattern, escape="\\"), 1),
+                    else_=2,
+                ),
+                Customer.name.asc(),
+                Customer.id.asc(),
+            )
+            .limit(limit)
+        )
+
+        # 服务端强制数据范围：无 customers:view_all 只允许本人负责的客户
+        if scope_user_id is not None:
+            stmt = stmt.where(
+                or_(
+                    Customer.manager_id == scope_user_id,
+                    Customer.sales_manager_id == scope_user_id,
+                )
+            )
+
+        if self._is_async:
+            result = await self.db.execute(stmt)  # pyright: ignore[reportGeneralTypeIssues]
+        else:
+            result = self.db.execute(stmt)
+        return [(row[0], row[1], row[2]) for row in result.all()]  # pyright: ignore[reportAttributeAccessIssue]
 
     async def get_all_customers(
         self,
