@@ -354,6 +354,8 @@ export interface Invoice {
   customer_sales_manager_id?: number | null
   /** 客户指定的销售经理姓名（列表「销售经理」列展示） */
   customer_sales_manager_name?: string | null
+  /** 客户「是否对账」；否/空 → 提交跳过运营与销售确认 */
+  customer_require_reconciliation?: boolean | null
   /** 当前节点待审批人（后端实时按客户当前运营/销售/角色权限解析） */
   pending_approver?: PendingApprover | null
   period_start: string

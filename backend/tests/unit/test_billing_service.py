@@ -3015,6 +3015,59 @@ class TestInvoiceService_ManagerFiltersAndSkip:
         assert result["success_count"] == 1
         assert invoice.status == "pending_discount_approval"
 
+    @pytest.mark.asyncio
+    async def test_batch_submit_no_reconciliation_skips_managers(self, invoice_service):
+        """不对账 + 有运营/销售：批量提交与单张一致，直达 pending_customer"""
+        invoice = self._invoice("draft", invoice_id=1)
+        customer = self._customer(
+            100, manager_id=1, sales_manager_id=2, require_reconciliation=False
+        )
+
+        with (
+            patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)),
+            patch.object(InvoiceService, "_get_customer", AsyncMock(return_value=customer)),
+        ):
+            result = await invoice_service.batch_submit([1], approver_id=1)
+
+        assert result["success_count"] == 1
+        assert invoice.status == "pending_customer"
+
+    @pytest.mark.asyncio
+    async def test_batch_submit_reconciliation_goes_to_pending_ops(self, invoice_service):
+        """对账=是 + 有运营：批量提交进入 pending_ops（与单张一致）"""
+        invoice = self._invoice("draft", invoice_id=1)
+        customer = self._customer(
+            100, manager_id=1, sales_manager_id=2, require_reconciliation=True
+        )
+
+        with (
+            patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)),
+            patch.object(InvoiceService, "_get_customer", AsyncMock(return_value=customer)),
+        ):
+            result = await invoice_service.batch_submit([1], approver_id=1)
+
+        assert result["success_count"] == 1
+        assert invoice.status == "pending_ops"
+
+    @pytest.mark.asyncio
+    async def test_batch_submit_reconciliation_sales_only_goes_to_pending_sales(
+        self, invoice_service
+    ):
+        """对账=是 + 仅销售：批量提交进入 pending_sales（与单张一致）"""
+        invoice = self._invoice("draft", invoice_id=1)
+        customer = self._customer(
+            100, manager_id=None, sales_manager_id=2, require_reconciliation=True
+        )
+
+        with (
+            patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)),
+            patch.object(InvoiceService, "_get_customer", AsyncMock(return_value=customer)),
+        ):
+            result = await invoice_service.batch_submit([1], approver_id=1)
+
+        assert result["success_count"] == 1
+        assert invoice.status == "pending_sales"
+
     # ===== D. 批量操作 =====
 
     @pytest.mark.asyncio

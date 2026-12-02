@@ -343,6 +343,7 @@
     <SubmitModal
       v-model:visible="submitModalVisible"
       :invoice-id="selectedInvoiceId"
+      :invoice="submitTarget"
       @success="handleSubmitSuccess"
     />
     <!-- 修改减免弹窗 -->
@@ -502,6 +503,7 @@ const batchDownloadVisible = ref(false)
 const generateModalVisible = ref(false)
 const importModalVisible = ref(false)
 const submitModalVisible = ref(false)
+const submitTarget = ref<Invoice | null>(null)
 const discountEditVisible = ref(false)
 const selectedInvoiceId = ref<number>(0)
 const retryingId = ref<number | null>(null)
@@ -807,6 +809,7 @@ const handleRollbackSubmit = async (comment: string) => {
 
 const openSubmitModal = (record: Invoice) => {
   selectedInvoiceId.value = record.id
+  submitTarget.value = record
   submitModalVisible.value = true
 }
 

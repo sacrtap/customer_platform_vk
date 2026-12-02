@@ -9,6 +9,7 @@
   >
     <div class="submit-modal-hint">
       请确认结算单信息。如需减免，请填写以下字段；无减免可直接提交。
+      <div v-if="approvalHint" class="approval-hint">{{ approvalHint }}</div>
     </div>
     <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
       <a-form-item
@@ -60,10 +61,13 @@ import { Message } from '@arco-design/web-vue'
 import type { FormInstance } from '@arco-design/web-vue'
 import { handleError } from '@/utils/errorHandler'
 import { submitInvoice, uploadDiscountAttachment } from '@/api/billing'
+import type { Invoice } from '@/api/billing'
 
 const props = defineProps<{
   visible: boolean
   invoiceId?: number
+  /** 提交目标结算单（用于展示提交后的审批路径） */
+  invoice?: Invoice | null
 }>()
 
 const emit = defineEmits<{
@@ -74,6 +78,26 @@ const emit = defineEmits<{
 const isVisible = computed({
   get: () => props.visible,
   set: (val) => emit('update:visible', val),
+})
+
+// 与后端 `_route_on_submit` 同口径：对账=否跳过运营/销售确认；对账=是按经理配置逐节点进入
+const approvalHint = computed(() => {
+  const inv = props.invoice
+  if (!inv) return ''
+  const hasDiscount = (inv.discount_amount ?? 0) !== 0
+  const tail = hasDiscount ? '减免审批 → 客户确认' : '客户确认'
+  if (inv.customer_require_reconciliation !== true) {
+    return `该客户未开启对账，提交后将跳过运营/销售确认，直接进入${tail}`
+  }
+  if (inv.customer_manager_id) {
+    return inv.customer_sales_manager_id
+      ? `提交后将进入：运营经理确认 → 销售经理确认 → ${tail}`
+      : `提交后将进入：运营经理确认 → ${tail}`
+  }
+  if (inv.customer_sales_manager_id) {
+    return `提交后将进入：销售经理确认 → ${tail}`
+  }
+  return `提交后将直接进入${tail}`
 })
 
 const formRef = ref<FormInstance>()
@@ -186,5 +210,11 @@ const handleSubmit = async () => {
   font-size: 13px;
   color: #475569;
   line-height: 1.6;
+}
+
+.approval-hint {
+  margin-top: 4px;
+  color: #b45309;
+  font-weight: 500;
 }
 </style>
