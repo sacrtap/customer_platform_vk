@@ -12,7 +12,6 @@
     @page-change="onPageChange"
     @page-size-change="onPageSizeChange"
     @sorter-change="onSorterChange"
-    @row-click="onRowClick"
     @select="onRowSelect"
     @select-all="onSelectAll"
   >
@@ -265,11 +264,6 @@ const onSorterChange = (dataIndex: string, direction: string) => {
   }
   const order = direction === 'ascend' ? 'asc' : 'desc'
   emit('sortChange', dataIndex, order)
-}
-
-// --- 行点击进详情（原 <tr @click>） ---
-const onRowClick = (record: unknown) => {
-  emit('view', (record as Customer).id)
 }
 
 // --- 行高亮：高风险客户红色背景（样式由 DataTable 内置） ---
