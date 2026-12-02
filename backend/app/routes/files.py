@@ -22,6 +22,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
+from ..constants.error_codes import ErrorCodes
 from ..middleware.auth import auth_required, get_current_user, require_permission
 from ..models.billing import AuditLog
 from ..models.files import File
@@ -53,6 +54,15 @@ ALLOWED_MIME_TYPES = {
 
 # 最大文件大小 (20MB)
 MAX_FILE_SIZE = settings.max_file_size
+
+# Excel 内容类型：.xlsx 扩展名可能对应 OOXML（zip）或 OLE2（application/vnd.ms-excel）。
+# 用户用 WPS/Excel「另存为」或重命名时，.xlsx 文件名下是 OLE2 内容非常常见；
+# 两者都在白名单内，按「Excel 内容」放行，避免合法表格被扩展名误伤。
+_EXCEL_MIME_TYPES = {
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel",
+    "application/zip",
+}
 
 
 def get_file_extension(filename: str) -> str:
@@ -87,15 +97,14 @@ def validate_mime_type(file_content: bytes, filename: str) -> tuple[bool, str, s
         expected_mime = ALLOWED_EXTENSIONS.get(ext)
 
         if expected_mime and detected_mime != expected_mime:
-            # 特殊处理：.xls 可能检测为不同 MIME 类型
-            if ext == ".xls" and detected_mime in ALLOWED_MIME_TYPES:
+            # 特殊处理：Excel 扩展名（.xlsx/.xls）与 Excel 内容（OOXML/zip/OLE2）
+            # 允许错配；其余情况（如 pdf 内容改名 .xlsx）仍拒绝
+            if ext in (".xlsx", ".xls") and detected_mime in _EXCEL_MIME_TYPES:
                 pass  # 允许
             elif ext == ".jpg" and detected_mime == "image/jpeg":
                 pass  # 允许，.jpg 和 .jpeg 都是 image/jpeg
             elif ext == ".jpeg" and detected_mime == "image/jpeg":
                 pass  # 允许
-            elif ext == ".xlsx" and detected_mime == "application/zip":
-                pass  # 允许，.xlsx 本质是 ZIP 格式
             else:
                 return (
                     False,
@@ -157,7 +166,10 @@ async def upload_file(request):
     try:
         # ========== 步骤 1: 检查文件是否存在 ==========
         if not request.files or "file" not in request.files:
-            return json({"code": 400, "message": "未找到上传文件", "data": None}, status=400)
+            return json(
+                {"code": ErrorCodes.MISSING_PARAMETER, "message": "未找到上传文件", "data": None},
+                status=400,
+            )
 
         # Sanic request.files["file"] returns a list of File objects
         file_list = request.files["file"]
@@ -165,7 +177,10 @@ async def upload_file(request):
 
         # ========== 步骤 2: 检查文件名 ==========
         if not file.name:
-            return json({"code": 400, "message": "文件名不能为空", "data": None}, status=400)
+            return json(
+                {"code": ErrorCodes.MISSING_PARAMETER, "message": "文件名不能为空", "data": None},
+                status=400,
+            )
 
         # ========== 步骤 3: 扩展名白名单验证 ==========
         if not allowed_extension(file.name):
@@ -176,7 +191,7 @@ async def upload_file(request):
             )
             return json(
                 {
-                    "code": 400,
+                    "code": ErrorCodes.INVALID_FILE,
                     "message": f"不支持的文件类型：{ext}",
                     "data": {
                         "allowed_extensions": list(ALLOWED_EXTENSIONS.keys()),
@@ -195,7 +210,7 @@ async def upload_file(request):
             )
             return json(
                 {
-                    "code": 400,
+                    "code": ErrorCodes.INVALID_FILE,
                     "message": f"文件大小超过限制 ({MAX_FILE_SIZE / 1024 / 1024}MB)",
                     "data": {
                         "max_size_mb": MAX_FILE_SIZE / 1024 / 1024,
@@ -214,7 +229,7 @@ async def upload_file(request):
             )
             return json(
                 {
-                    "code": 400,
+                    "code": ErrorCodes.INVALID_FILE,
                     "message": f"文件类型验证失败：{mime_error}",
                     "data": {
                         "detected_mime": detected_mime,
@@ -302,9 +317,13 @@ async def upload_file(request):
         # 回滚事务
         if hasattr(request.ctx, "db_session"):
             await request.ctx.db_session.rollback()
-        logger.error(f"❌ 文件上传失败：{str(e)}")
+        logger.exception(f"❌ 文件上传失败：{str(e)}")
         return json(
-            {"code": 500, "message": f"文件上传失败：{str(e)}", "data": None},
+            {
+                "code": ErrorCodes.INTERNAL_ERROR,
+                "message": "文件上传失败，请稍后重试",
+                "data": None,
+            },
             status=500,
         )
 

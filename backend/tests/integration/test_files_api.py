@@ -25,7 +25,7 @@ async def test_upload_file_missing_file(test_client, auth_token):
 
     assert response.status == 400
     data = response.json
-    assert data["code"] == 400
+    assert data["code"] == 40004
     assert "未找到上传文件" in data["message"]
 
 
@@ -105,7 +105,7 @@ async def test_upload_file_invalid_extension(test_client, auth_token):
 
     assert response.status == 400
     data = response.json
-    assert data["code"] == 400
+    assert data["code"] == 40003
     assert "不支持的文件类型" in data["message"]
 
 
@@ -132,7 +132,7 @@ async def test_upload_file_too_large(test_client, auth_token, monkeypatch):
 
     assert response.status == 400
     data = response.json
-    assert data["code"] == 400
+    assert data["code"] == 40003
     assert "文件大小超过限制" in data["message"]
 
 
