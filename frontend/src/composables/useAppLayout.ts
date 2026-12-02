@@ -47,7 +47,7 @@ export function useAppLayout() {
               {
                 key: 'balance',
                 label: '余额管理',
-                to: '/billing/balance',
+                to: '/billing/balances',
                 permission: 'billing:view',
               },
               {

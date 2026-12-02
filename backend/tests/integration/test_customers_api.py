@@ -15,7 +15,7 @@ Customers API 集成测试
 """
 
 import io
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import bcrypt
 import pytest
@@ -3743,3 +3743,121 @@ async def test_create_follow_up_persists_audit(
         {"cid": customer_id},
     ).scalar_one()
     assert row["note"] == "集成测试跟进"
+
+
+# ─── 全局搜索接口 GET /customers/search ──────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_search_customers_by_name(test_client, auth_headers, customer_data):
+    """按客户名称搜索：只返回 id/name/company_id 三列"""
+    from urllib.parse import quote
+
+    _, response = await test_client.get(
+        f"/api/v1/customers/search?keyword={quote('测试公司 1')}",
+        headers=auth_headers,
+    )
+
+    assert response.status == 200, response.json
+    items = response.json["data"]["list"]
+    assert [item["name"] for item in items] == ["测试公司 1"]
+    assert set(items[0].keys()) == {"id", "name", "company_id"}
+
+
+@pytest.mark.asyncio
+async def test_search_customers_by_company_id(test_client, auth_headers, customer_data):
+    """按公司 ID 搜索"""
+    _, response = await test_client.get(
+        "/api/v1/customers/search?keyword=1002",
+        headers=auth_headers,
+    )
+
+    assert response.status == 200
+    items = response.json["data"]["list"]
+    assert len(items) == 1
+    assert items[0]["company_id"] == 1002
+    assert items[0]["name"] == "测试公司 2"
+
+
+@pytest.mark.asyncio
+async def test_search_customers_limit_and_order(test_client, auth_headers, customer_data):
+    """limit 生效，名称前缀命中按名称升序"""
+    from urllib.parse import quote
+
+    _, response = await test_client.get(
+        f"/api/v1/customers/search?keyword={quote('测试公司')}&limit=2",
+        headers=auth_headers,
+    )
+
+    assert response.status == 200
+    items = response.json["data"]["list"]
+    assert [item["name"] for item in items] == ["测试公司 1", "测试公司 2"]
+
+
+@pytest.mark.asyncio
+async def test_search_customers_empty_keyword(test_client, auth_headers, customer_data):
+    """空关键词直接返回空列表"""
+    _, response = await test_client.get(
+        "/api/v1/customers/search?keyword=%20",
+        headers=auth_headers,
+    )
+
+    assert response.status == 200
+    assert response.json["data"]["list"] == []
+
+
+@pytest.mark.asyncio
+async def test_search_customers_escapes_like_wildcards(test_client, auth_headers, customer_data):
+    """% 作为字面量搜索，不能命中全表"""
+    _, response = await test_client.get(
+        "/api/v1/customers/search?keyword=%25",
+        headers=auth_headers,
+    )
+
+    assert response.status == 200
+    assert response.json["data"]["list"] == []
+
+
+@pytest.mark.asyncio
+async def test_search_customers_scope_filter(test_client, db_session, auth_headers, customer_data):
+    """无 view_all 时只返回本人负责（运营/销售经理）的客户"""
+    manager_id = db_session.execute(text("SELECT id FROM users ORDER BY id LIMIT 1")).scalar_one()
+    db_session.execute(
+        text(
+            "UPDATE customers SET manager_id = :uid, sales_manager_id = NULL "
+            "WHERE company_id = 1001"
+        ),
+        {"uid": manager_id},
+    )
+    db_session.commit()
+
+    from urllib.parse import quote
+
+    with patch(
+        "app.routes.customers.customer_scope_user_id", new=AsyncMock(return_value=manager_id)
+    ):
+        _, response = await test_client.get(
+            f"/api/v1/customers/search?keyword={quote('测试公司')}",
+            headers=auth_headers,
+        )
+
+    assert response.status == 200
+    items = response.json["data"]["list"]
+    assert [item["name"] for item in items] == ["测试公司 1"]
+
+
+@pytest.mark.asyncio
+async def test_search_customers_without_permission(test_client, auth_headers, customer_data):
+    """缺少 customers:view 时返回 403"""
+    from app.cache import permissions as perm_module
+
+    original_get = perm_module.permission_cache.get_permissions
+    perm_module.permission_cache.get_permissions = AsyncMock(return_value={"customers:export"})
+    try:
+        _, response = await test_client.get(
+            "/api/v1/customers/search?keyword=test",
+            headers=auth_headers,
+        )
+        assert response.status == 403
+    finally:
+        perm_module.permission_cache.get_permissions = original_get

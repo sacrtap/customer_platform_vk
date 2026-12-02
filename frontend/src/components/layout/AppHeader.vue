@@ -17,30 +17,7 @@
       </svg>
     </button>
 
-    <div class="search" role="search" aria-label="全局搜索">
-      <svg
-        aria-hidden="true"
-        xmlns="http://www.w3.org/2000/svg"
-        width="16"
-        height="16"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        viewBox="0 0 24 24"
-      >
-        <path
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-        />
-      </svg>
-      <input
-        ref="searchInputRef"
-        v-model="searchQuery"
-        placeholder="搜索客户、结算单、报表…（按 / 聚焦）"
-        @keydown.enter="handleSearch"
-      />
-    </div>
+    <GlobalSearch class="header-search" />
 
     <div class="header-right">
       <ActionButton label="消息通知" :badge="3" @click="handleNotification">
@@ -150,10 +127,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { useAppLayout } from '@/composables/useAppLayout'
 import ActionButton from '@/components/ActionButton.vue'
+import GlobalSearch from '@/components/layout/GlobalSearch.vue'
 
 const emit = defineEmits<{
   'toggle-mobile': []
@@ -166,36 +143,6 @@ const handleNotification = () => Message.info('通知功能开发中')
 const handleLogout = () => {
   logout()
 }
-
-// ─── 搜索框 ───────────────────────────────────────────────────
-const searchQuery = ref('')
-const searchInputRef = ref<HTMLInputElement>()
-
-const handleSearch = () => {
-  if (searchQuery.value.trim()) {
-    Message.info(`搜索「${searchQuery.value}」功能开发中`)
-  }
-}
-
-// 键盘快捷键 "/" 聚焦搜索框
-const handleKeydown = (e: KeyboardEvent) => {
-  if (
-    e.key === '/' &&
-    document.activeElement?.tagName !== 'INPUT' &&
-    document.activeElement?.tagName !== 'TEXTAREA'
-  ) {
-    e.preventDefault()
-    searchInputRef.value?.focus()
-  }
-}
-
-onMounted(() => {
-  document.addEventListener('keydown', handleKeydown)
-})
-
-onUnmounted(() => {
-  document.removeEventListener('keydown', handleKeydown)
-})
 </script>
 
 <style scoped>
@@ -213,36 +160,9 @@ onUnmounted(() => {
   gap: 14px;
 }
 
-.search {
+.header-search {
   flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 10px 12px;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
-  color: var(--muted);
   max-width: 480px;
-}
-
-.search:focus-within {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.1);
-}
-
-.search input {
-  border: 0;
-  outline: 0;
-  width: 100%;
-  font: inherit;
-  color: var(--ink);
-  background: transparent;
-}
-
-.search input::placeholder {
-  color: var(--muted);
 }
 
 .header-right {
@@ -426,7 +346,7 @@ onUnmounted(() => {
     flex-wrap: wrap;
   }
 
-  .search {
+  .header-search {
     order: 3;
     flex-basis: 100%;
     max-width: none;

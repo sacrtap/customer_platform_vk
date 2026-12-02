@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "路由/服务/仓储分层约定"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端测试与质量门槛"}
+{"file": ".trellis/spec/backend/permission-model.md", "reason": "权限码与 require_permission 契约"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Vue 组件结构与 props/emits 约定"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "TypeScript 类型与禁止 any"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端测试与质量检查"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "跨层契约与列表搜索 keyword 口径"}
