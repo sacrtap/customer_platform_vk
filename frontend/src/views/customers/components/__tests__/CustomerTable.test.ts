@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { mount, enableAutoUnmount, type VueWrapper } from '@vue/test-utils'
 import ArcoVue from '@arco-design/web-vue'
 import CustomerTable from '../CustomerTable.vue'
+import DataTable from '@/components/DataTable.vue'
 import type { Customer } from '@/types'
 
 // 避免挂载的 Arco 组件（Tooltip 等）在测试环境销毁后仍残留 requestAnimationFrame，
@@ -144,5 +145,24 @@ describe('CustomerTable - 排序', () => {
 
     await sortableTh(wrapper, '余额')!.find('.arco-table-cell').trigger('click')
     expect(wrapper.emitted('sortChange')![1]).toEqual(['balance', 'asc'])
+  })
+})
+
+describe('CustomerTable - 行交互', () => {
+  it('点击行不触发 view（详情只由操作列按钮触发）', () => {
+    const wrapper = mountTable()
+
+    wrapper.findComponent(DataTable).vm.$emit('rowClick', mockCustomers[0], new Event('click'))
+
+    expect(wrapper.emitted('view')).toBeUndefined()
+  })
+
+  it('点击操作列「详情」按钮 emit view(id)', async () => {
+    const wrapper = mountTable()
+    const detailBtn = wrapper.findAll('button').find((b) => b.text() === '详情')
+
+    await detailBtn!.trigger('click')
+
+    expect(wrapper.emitted('view')![0]).toEqual([1])
   })
 })
