@@ -141,3 +141,32 @@ if not success:
 
 1. **Catching `Exception` and returning status=400** — generic exceptions should return 500, not 400 (see `customers.py:376` which returns status=400 for all exceptions — this is a known inconsistency)
 2. **Forgetting to invalidate cache after mutations** — after create/update/delete, call `cache_service.invalidate_*()` (see `customers.py:379`)
+
+---
+
+## Frontend Error Display Contract
+
+[来源: 2026-12-02「常州我爱我家」VR 结算单创建报「系统繁忙」]
+
+前端 `utils/errorHandler.ts` 按错误码分类决定提示文案：
+
+- **5 位业务码**：`400xx`→参数错误、`401xx`→认证、`403xx`→权限、`404xx`→不存在、
+  `422xx`→业务校验、`500xx`→服务器错误。
+- **裸 HTTP 状态码（兼容层）**：`400/401/403/404/422/5xx` 同样映射到上述分类。
+  历史接口（如 `/files/upload`）曾直接返回 `code=400`，分类器不兼容时会被兜底成
+  「系统繁忙，请稍后重试」，真实原因被吞掉。
+
+要求：
+
+- [ ] 新端点必须返回 `ErrorCodes` 5 位码，HTTP status 与语义一致（400/401/403/404/422/500）。
+- [ ] 参数/业务/不存在类错误必须让前端能展示后端 `message`（不要用固定文案覆盖）。
+- [ ] 前端测试同时覆盖「5 位码」与「裸状态码」两种响应形状。
+
+---
+
+## Common Mistakes（补充）
+
+3. **返回裸 `code=400/404/500`** — 前端分类器若只认 5 位区间会兜底成「系统繁忙」；
+   统一用 `ErrorCodes.BAD_REQUEST` / `NOT_FOUND` / `INTERNAL_ERROR`。
+4. **上传/文件类错误只给笼统文案** — `INVALID_FILE` 应携带具体原因
+   （扩展名、内容类型、大小），否则用户无法自助修正。

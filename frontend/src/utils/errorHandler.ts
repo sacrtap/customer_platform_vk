@@ -21,12 +21,25 @@ export interface AppError {
 /** 根据错误码获取分类 */
 export function getErrorCategory(code: number): ErrorCategory {
   if (code === 0) return ErrorCategory.SUCCESS
+
+  // 项目约定：5 位业务错误码（见 .trellis/spec/backend/error-handling.md）
   if (code >= 40000 && code < 40100) return ErrorCategory.CLIENT_ERROR
   if (code >= 40100 && code < 40200) return ErrorCategory.AUTH_ERROR
   if (code >= 40300 && code < 40400) return ErrorCategory.FORBIDDEN_ERROR
   if (code >= 40400 && code < 40500) return ErrorCategory.NOT_FOUND_ERROR
   if (code >= 42200 && code < 42300) return ErrorCategory.BUSINESS_ERROR
   if (code >= 50000) return ErrorCategory.SERVER_ERROR
+
+  // 兼容后端直接返回裸 HTTP 状态码（历史接口，如 /files/upload 曾返回 code=400）。
+  // 若不兼容，400 会落到默认 SERVER_ERROR → 用户只看到「系统繁忙」，真实原因被吞掉。
+  if (code >= 400 && code < 500) {
+    if (code === 401) return ErrorCategory.AUTH_ERROR
+    if (code === 403) return ErrorCategory.FORBIDDEN_ERROR
+    if (code === 404) return ErrorCategory.NOT_FOUND_ERROR
+    if (code === 422) return ErrorCategory.BUSINESS_ERROR
+    return ErrorCategory.CLIENT_ERROR
+  }
+
   return ErrorCategory.SERVER_ERROR
 }
 
@@ -48,7 +61,9 @@ export function getUserFriendlyMessage(code: number, backendMessage: string): st
     case ErrorCategory.FORBIDDEN_ERROR:
       return '您没有执行此操作的权限'
     case ErrorCategory.NOT_FOUND_ERROR:
-      return '请求的资源不存在'
+      // 优先透出后端具体原因（如「客户不存在」「结算单不存在」），
+      // 统一成「请求的资源不存在」会让用户无从判断是哪个对象缺失
+      return backendMessage || '请求的资源不存在'
     case ErrorCategory.SERVER_ERROR:
       return '系统繁忙，请稍后重试'
     default:

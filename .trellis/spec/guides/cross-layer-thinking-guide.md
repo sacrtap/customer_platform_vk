@@ -1368,3 +1368,38 @@ else:
       （本项目 `_discount_reject_revert_status` 必须与正向分流对称）。
 - [ ] 上线后跑一次影响面 SQL：`count(*)` 对比 `ops_confirmed_by/sales_confirmed_by` 非空数量，
       确认没有「全量跳过」的静默回归。
+
+## 错误码契约：前端分类器必须认识后端实际返回的码
+
+[来源: 2026-12-02「常州我爱我家」VR 结算单创建报「系统繁忙」]
+[`routes/files.py::upload_file` 返回裸 `code=400`，`utils/errorHandler.ts::getErrorCategory` 只识别 5 位业务码]
+
+### 缺陷模式
+
+后端历史接口直接返回裸 HTTP 状态码：
+
+```json
+HTTP 400
+{"code": 400, "message": "文件类型验证失败：文件扩展名 (.xlsx) 与内容类型 (application/vnd.ms-excel) 不匹配"}
+```
+
+前端分类器只按 5 位区间匹配（`40000~40099` 等），裸 `400` 不命中任何区间，
+落到默认 `SERVER_ERROR` → 用户看到「系统繁忙，请稍后重试」，**真实原因被吞掉**。
+用户无法判断是文件格式、权限还是服务故障，只能反复重试。
+
+### 规则
+
+- [ ] 前端 `getErrorCategory` 必须同时兼容「5 位业务码」与「裸 HTTP 状态码」：
+      400→CLIENT、401→AUTH、403→FORBIDDEN、404→NOT_FOUND、422→BUSINESS、5xx→SERVER。
+      新增分类区间时，先确认不会让裸状态码继续落入默认分支。
+- [ ] 后端新端点一律返回 `ErrorCodes` 5 位码（见 `.trellis/spec/backend/error-handling.md`）；
+      历史裸码接口按需收敛，前端兼容层是兜底而非替代。
+- [ ] `CLIENT_ERROR` / `BUSINESS_ERROR` / `NOT_FOUND_ERROR` 必须**透传后端 message**；
+      固定文案只能用于「不宜暴露细节」的 5xx 与权限拒绝。
+- [ ] 测试必须覆盖「后端返回裸 400 + 具体 message」→ 断言用户看到具体原因，
+      而不是只测 5 位码分支（现有用例全用 `40001`，恰好绕过了真实拦截器形状）。
+
+### 验收口径
+
+用真实请求（或拦截器级测试）构造 `{code: 400, message: "..."}`，断言最终提示包含
+后端 message 的关键片段；只断言「有错误提示」无法发现文案被兜底。

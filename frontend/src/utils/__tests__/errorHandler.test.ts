@@ -32,6 +32,19 @@ describe('getErrorCategory', () => {
   it('should return SERVER_ERROR for unknown codes', () => {
     expect(getErrorCategory(99999)).toBe(ErrorCategory.SERVER_ERROR)
   })
+
+  // 回归守护（2026-12-02）：后端历史接口直接返回裸 HTTP 状态码。
+  // 旧实现把裸 400 归为 SERVER_ERROR，用户只能看到「系统繁忙」，
+  // 真实原因（如「文件类型验证失败」）被吞掉。
+  it('should map bare HTTP status codes to matching categories', () => {
+    expect(getErrorCategory(400)).toBe(ErrorCategory.CLIENT_ERROR)
+    expect(getErrorCategory(401)).toBe(ErrorCategory.AUTH_ERROR)
+    expect(getErrorCategory(403)).toBe(ErrorCategory.FORBIDDEN_ERROR)
+    expect(getErrorCategory(404)).toBe(ErrorCategory.NOT_FOUND_ERROR)
+    expect(getErrorCategory(422)).toBe(ErrorCategory.BUSINESS_ERROR)
+    expect(getErrorCategory(500)).toBe(ErrorCategory.SERVER_ERROR)
+    expect(getErrorCategory(503)).toBe(ErrorCategory.SERVER_ERROR)
+  })
 })
 
 describe('getUserFriendlyMessage', () => {
@@ -60,9 +73,17 @@ describe('getUserFriendlyMessage', () => {
     expect(msg).toBe('您没有执行此操作的权限')
   })
 
-  it('should return fixed message for NOT_FOUND_ERROR', () => {
-    const msg = getUserFriendlyMessage(40401, '用户不存在')
-    expect(msg).toBe('请求的资源不存在')
+  it('should prefer backend message for NOT_FOUND_ERROR', () => {
+    expect(getUserFriendlyMessage(40401, '客户不存在')).toBe('客户不存在')
+    expect(getUserFriendlyMessage(40401, '')).toBe('请求的资源不存在')
+  })
+
+  it('should expose backend message for bare 400 (file validation)', () => {
+    const msg = getUserFriendlyMessage(
+      400,
+      '文件类型验证失败：文件扩展名 (.xlsx) 与内容类型 (application/vnd.ms-excel) 不匹配'
+    )
+    expect(msg).toContain('文件类型验证失败')
   })
 
   it('should return fixed message for SERVER_ERROR', () => {
