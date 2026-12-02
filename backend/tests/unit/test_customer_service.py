@@ -1110,6 +1110,46 @@ class TestCustomerService_BooleanFilters:
         assert "is_disabled IS false" in sql
         assert "is_disabled IS NULL" in sql
 
+    @pytest.mark.asyncio
+    async def test_filter_require_reconciliation_true(self, mock_db_session):
+        """筛选 require_reconciliation=True：仅匹配 IS true，NULL 视为「否」不算「是」"""
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        mock_result.scalar.return_value = 0
+        mock_db_session.execute = AsyncMock(return_value=mock_result)
+        mock_db_session.__class__ = AsyncSession
+
+        service = CustomerService(db_session=mock_db_session)
+        await service.get_all_customers(
+            page=1, page_size=20, filters={"require_reconciliation": True}
+        )
+
+        sql = self._capture_count_stmt(mock_db_session)
+        assert "require_reconciliation IS true" in sql
+        assert "require_reconciliation IS NULL" not in sql
+
+    @pytest.mark.asyncio
+    async def test_filter_require_reconciliation_false(self, mock_db_session):
+        """筛选 require_reconciliation=False：NULL 视为否，条件含 IS NULL 兼容"""
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        mock_result.scalar.return_value = 0
+        mock_db_session.execute = AsyncMock(return_value=mock_result)
+        mock_db_session.__class__ = AsyncSession
+
+        service = CustomerService(db_session=mock_db_session)
+        await service.get_all_customers(
+            page=1, page_size=20, filters={"require_reconciliation": False}
+        )
+
+        sql = self._capture_count_stmt(mock_db_session)
+        assert "require_reconciliation IS false" in sql
+        assert "require_reconciliation IS NULL" in sql
+
 
 # ==================== Test Customer Service - Settlement Account (代扣余额) ====================
 

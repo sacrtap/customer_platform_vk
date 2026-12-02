@@ -80,6 +80,12 @@
           @apply="handleSearch"
         />
         <FilterDropdown
+          v-model="reconciliationValue"
+          label="是否对账"
+          :options="BOOLEAN_FILTER_OPTIONS"
+          @apply="handleSearch"
+        />
+        <FilterDropdown
           v-model="filters.erp_system"
           label="ERP系统"
           :options="erpSystemOptions"
@@ -133,6 +139,7 @@ interface Filters {
   is_real_estate: boolean | null
   is_settlement_enabled: boolean | null
   is_disabled: boolean | null
+  require_reconciliation: boolean | null
   settlement_type: string
   incomplete_profile: boolean
   mine: boolean
@@ -273,6 +280,16 @@ const disabledValue = computed({
   get: () => (filters.value.is_disabled === null ? '' : String(filters.value.is_disabled)),
   set: (val: string) => {
     filters.value.is_disabled = val === '' ? null : val === 'true'
+  },
+})
+
+const reconciliationValue = computed({
+  get: () =>
+    filters.value.require_reconciliation === null
+      ? ''
+      : String(filters.value.require_reconciliation),
+  set: (val: string) => {
+    filters.value.require_reconciliation = val === '' ? null : val === 'true'
   },
 })
 

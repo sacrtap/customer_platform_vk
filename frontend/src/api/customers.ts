@@ -32,6 +32,7 @@ export function getCustomers(params?: {
   is_real_estate?: boolean | string
   is_settlement_enabled?: boolean | string
   is_disabled?: boolean | string
+  require_reconciliation?: boolean | string
   incomplete_profile?: string
   mine?: string
   sort_by?: string
@@ -157,6 +158,7 @@ export function exportCustomers(params?: {
   settlement_type?: string
   is_key_customer?: boolean
   is_real_estate?: boolean
+  require_reconciliation?: boolean
   incomplete_profile?: string
   mine?: string
 }) {

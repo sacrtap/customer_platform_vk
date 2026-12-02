@@ -69,6 +69,20 @@ vi.stubGlobal('URL', {
 // jsdom 未实现 navigation 会刷未捕获错误，这里屏蔽链接点击副作用。
 const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
 
+describe('useCustomerList - 是否对账筛选', () => {
+  it('未筛选时不携带参数；true/false 分别拼装布尔值（false 不能被当作未筛选丢弃）', () => {
+    const { filters, buildParams } = useCustomerList()
+
+    expect(buildParams()).not.toHaveProperty('require_reconciliation')
+
+    filters.require_reconciliation = true
+    expect(buildParams().require_reconciliation).toBe(true)
+
+    filters.require_reconciliation = false
+    expect(buildParams().require_reconciliation).toBe(false)
+  })
+})
+
 describe('useCustomerList - 导出状态', () => {
   beforeEach(() => {
     vi.clearAllMocks()

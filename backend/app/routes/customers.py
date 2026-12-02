@@ -110,6 +110,7 @@ async def list_customers(request: Request):
     - settlement_type: 结算方式
     - is_key_customer: 是否重点客户 (true/false)
     - is_real_estate: 是否房产客户 (true/false)
+    - require_reconciliation: 是否对账 (true/false)，历史 NULL 视为「否」
     - incomplete_profile: 待完善画像 (true/false)，筛选缺少规模等级或消费等级的客户
     - mine: 我的客户 (true/false)，筛选运营经理或销售经理为当前用户的客户
     - sort_by: 排序字段 (id, company_id, name, created_at, updated_at，默认 id)
@@ -161,6 +162,11 @@ async def list_customers(request: Request):
     is_disabled = request.args.get("is_disabled")
     if is_disabled is not None:
         filters["is_disabled"] = is_disabled.lower() == "true"
+
+    # 是否对账（NULL 视为否，由 service 层统一兼容）
+    require_reconciliation = request.args.get("require_reconciliation")
+    if require_reconciliation is not None:
+        filters["require_reconciliation"] = require_reconciliation.lower() == "true"
 
     # 待完善画像：筛选缺少规模等级或消费等级的客户
     incomplete = request.args.get("incomplete_profile")
@@ -1516,6 +1522,7 @@ async def export_customers(request: Request):
     - is_real_estate: 是否房产客户
     - is_settlement_enabled: 是否结算
     - is_disabled: 是否停用
+    - require_reconciliation: 是否对账 (true/false)，历史 NULL 视为「否」
     - incomplete_profile: 待完善画像
     - mine: 我的客户
     """
@@ -1554,6 +1561,11 @@ async def export_customers(request: Request):
     is_disabled = request.args.get("is_disabled")
     if is_disabled is not None:
         filters["is_disabled"] = is_disabled.lower() == "true"
+
+    # 是否对账（NULL 视为否）：导出与列表同源，先筛选后导出的结果必须一致
+    require_reconciliation = request.args.get("require_reconciliation")
+    if require_reconciliation is not None:
+        filters["require_reconciliation"] = require_reconciliation.lower() == "true"
 
     # 待完善画像
     incomplete = request.args.get("incomplete_profile")

@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "SQLAlchemy 查询条件与 NULL 语义约定"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端测试与错误处理规范"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "筛选状态与 API 参数 TypeScript 类型"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端改动后的检查命令与约定"}

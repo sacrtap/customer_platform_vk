@@ -2170,6 +2170,116 @@ async def test_export_customers_filter_is_real_estate(test_client, auth_headers,
 
 
 # ============================================================
+# require_reconciliation（是否对账）筛选测试
+# 语义：NULL 视为「否」（与 billing.submit 分流口径一致）
+# ============================================================
+
+
+def _insert_reconciliation_customers(db_session, rows):
+    from sqlalchemy import text
+
+    db_session.execute(text("TRUNCATE customers CASCADE"))
+    db_session.commit()
+    for row in rows:
+        db_session.execute(
+            text("""
+            INSERT INTO customers (company_id, name, account_type,
+                require_reconciliation, created_at)
+            VALUES (:company_id, :name, '正式账号', :require_reconciliation, NOW())
+            """),
+            row,
+        )
+    db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_list_customers_filter_require_reconciliation_true(
+    test_client, auth_headers, db_session
+):
+    """筛「是」：只返回 require_reconciliation=true，NULL 不算「是」"""
+    _insert_reconciliation_customers(
+        db_session,
+        [
+            {"company_id": 2301, "name": "对账客户A", "require_reconciliation": True},
+            {"company_id": 2302, "name": "对账客户B", "require_reconciliation": True},
+            {"company_id": 2303, "name": "不对账客户", "require_reconciliation": False},
+            {"company_id": 2304, "name": "历史空值客户", "require_reconciliation": None},
+        ],
+    )
+
+    request, response = await test_client.get(
+        "/api/v1/customers?require_reconciliation=true&force_refresh=true",
+        headers=auth_headers,
+    )
+
+    assert response.status == 200
+    data = response.json
+    assert data["code"] == 0
+    assert len(data["data"]["list"]) == 2, data["data"]["list"]
+    for item in data["data"]["list"]:
+        assert item["require_reconciliation"] is True
+
+
+@pytest.mark.asyncio
+async def test_list_customers_filter_require_reconciliation_false(
+    test_client, auth_headers, db_session
+):
+    """筛「否」：false 与历史 NULL 都算「否」，合计返回"""
+    _insert_reconciliation_customers(
+        db_session,
+        [
+            {"company_id": 2311, "name": "对账客户", "require_reconciliation": True},
+            {"company_id": 2312, "name": "不对账客户", "require_reconciliation": False},
+            {"company_id": 2313, "name": "历史空值客户", "require_reconciliation": None},
+        ],
+    )
+
+    request, response = await test_client.get(
+        "/api/v1/customers?require_reconciliation=false&force_refresh=true",
+        headers=auth_headers,
+    )
+
+    assert response.status == 200
+    data = response.json
+    assert data["code"] == 0
+    names = {item["name"] for item in data["data"]["list"]}
+    assert names == {"不对账客户", "历史空值客户"}, names
+    for item in data["data"]["list"]:
+        assert item["require_reconciliation"] is not True
+
+
+@pytest.mark.asyncio
+async def test_export_customers_filter_require_reconciliation(
+    test_client, auth_headers, db_session
+):
+    """导出与列表同源：筛「否」导出时应包含 false 与 NULL，排除 true"""
+    _insert_reconciliation_customers(
+        db_session,
+        [
+            {"company_id": 2321, "name": "对账客户", "require_reconciliation": True},
+            {"company_id": 2322, "name": "不对账客户", "require_reconciliation": False},
+            {"company_id": 2323, "name": "历史空值客户", "require_reconciliation": None},
+        ],
+    )
+
+    request, response = await test_client.get(
+        "/api/v1/customers/export?require_reconciliation=false",
+        headers=auth_headers,
+    )
+
+    assert response.status == 200
+
+    import io
+
+    from openpyxl import load_workbook
+
+    wb = load_workbook(io.BytesIO(response.body))
+    ws = wb.active
+    row_count = ws.max_row - 1  # 减去表头行
+    assert row_count == 2, f"Expected 2 rows (false + NULL), got {row_count}"
+
+
+# ============================================================
 # ERP 系统选项来源测试
 # 前端 EditCustomerDialog 中「ERP 系统」下拉的选项来源为
 # 行业类型为「房产ERP」的客户列表，此处验证该 API 行为
