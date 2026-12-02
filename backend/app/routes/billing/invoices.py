@@ -275,6 +275,9 @@ async def get_invoices(request: Request):
                         "customer_sales_manager_id": i.customer.sales_manager_id
                         if i.customer
                         else None,
+                        "customer_require_reconciliation": i.customer.require_reconciliation
+                        if i.customer
+                        else None,
                         "customer_sales_manager_name": customer_manager_names.get(
                             i.customer.sales_manager_id  # pyright: ignore[reportArgumentType]
                         )
@@ -494,6 +497,9 @@ async def get_invoice(request: Request, invoice_id: int):
                 # 客户指定的运营/销售经理（前端据此判断按钮是否可点击）
                 "customer_manager_id": invoice.customer.manager_id if invoice.customer else None,
                 "customer_sales_manager_id": invoice.customer.sales_manager_id
+                if invoice.customer
+                else None,
+                "customer_require_reconciliation": invoice.customer.require_reconciliation
                 if invoice.customer
                 else None,
                 "pending_approver": pending_approvers.get(invoice.id),

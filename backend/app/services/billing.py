@@ -2295,6 +2295,22 @@ class InvoiceService:
 
         return True, "结算账户修改成功"
 
+    def _route_on_submit(self, invoice: Invoice, customer: Optional[Customer]) -> None:
+        """draft 提交时的状态分流（单张/批量唯一实现）。
+
+        - 对账=是：有运营经理 → pending_ops；无运营有销售经理 → pending_sales；
+          两者均无（防御，保存客户时已拦截）→ 客户确认前分流。
+        - 对账=否/NULL：跳过运营与销售确认，直接客户确认前分流。
+        """
+        if customer is not None and customer.require_reconciliation is True:  # pyright: ignore[reportGeneralTypeIssues]
+            if customer.manager_id:  # pyright: ignore[reportGeneralTypeIssues]
+                invoice.status = "pending_ops"  # pyright: ignore[reportAttributeAccessIssue]
+                return
+            if customer.sales_manager_id:  # pyright: ignore[reportGeneralTypeIssues]
+                invoice.status = "pending_sales"  # pyright: ignore[reportAttributeAccessIssue]
+                return
+        self._route_to_approval_or_customer(invoice)
+
     def _route_to_approval_or_customer(self, invoice: Invoice) -> None:
         """即将进入客户确认阶段：有减免申请则先进审批节点，否则直接待客户确认。"""
         target = (
@@ -2394,24 +2410,9 @@ class InvoiceService:
         if invoice.status != "draft":  # pyright: ignore[reportGeneralTypeIssues]
             return False, f"当前状态不能提交：{invoice.status}"
 
-        # 查询客户的「是否对账」配置，作为跳过经理确认的显式开关
+        # 查询客户配置，按「是否对账」+ 经理配置分流（与 batch_submit 共用同一实现）
         customer = await self._get_customer(invoice.customer_id)  # pyright: ignore[reportArgumentType]
-        require_recon = (  # pyright: ignore[reportGeneralTypeIssues]
-            customer is not None and customer.require_reconciliation is True
-        )
-        if require_recon:
-            # 走完整确认流程（开对账时经理非空已由客户保存校验保证）
-            if customer and customer.manager_id:  # pyright: ignore[reportGeneralTypeIssues]
-                invoice.status = "pending_ops"  # pyright: ignore[reportAttributeAccessIssue]
-            elif customer and customer.sales_manager_id:  # pyright: ignore[reportGeneralTypeIssues]
-                # 未指定运营经理，跳过运营确认直接待销售经理确认
-                invoice.status = "pending_sales"  # pyright: ignore[reportAttributeAccessIssue]
-            else:
-                # 防御：开对账但经理被清空（不应发生，保存时已拦截）→ 降级直接待客户确认
-                self._route_to_approval_or_customer(invoice)
-        else:
-            # 不对账：跳过运营/商务经理确认，直接待客户确认
-            self._route_to_approval_or_customer(invoice)
+        self._route_on_submit(invoice, customer)
 
         invoice.approver_id = approver_id  # pyright: ignore[reportAttributeAccessIssue]
         invoice.approved_at = cst_now().strftime("%Y-%m-%d %H:%M:%S")  # pyright: ignore[reportAttributeAccessIssue]
@@ -2662,11 +2663,12 @@ class InvoiceService:
     async def batch_submit(
         self, invoice_ids: List[int], approver_id: int, scope_user_id: Optional[int] = None
     ) -> Dict[str, Any]:
-        """批量提交结算单（draft → 按经理配置进入对应确认阶段）
+        """批量提交结算单（draft → 按「是否对账」+ 经理配置进入对应确认阶段）
 
         与 submit_invoice 的差别：逐条处理、单次事务提交、越权/状态不符的
-        计入 skipped 而不中断。状态转移逻辑与 submit_invoice 保持一致
-        （有运营经理→pending_ops；无运营有销售→pending_sales；都无→pending_customer）。
+        计入 skipped 而不中断。状态转移复用 `_route_on_submit`，保证与单张
+        提交完全同源（对账=否直达客户确认；对账=是有运营→pending_ops，
+        无运营有销售→pending_sales，都无→客户确认前分流）。
 
         Args:
             scope_user_id: 数据可见性约束（服务端强制）。非 None 时，非本人负责
@@ -2705,12 +2707,7 @@ class InvoiceService:
                     continue
 
                 customer = await self._get_customer(invoice.customer_id)  # pyright: ignore[reportArgumentType]
-                if customer and customer.manager_id:  # pyright: ignore[reportGeneralTypeIssues]
-                    invoice.status = "pending_ops"  # pyright: ignore[reportAttributeAccessIssue]
-                elif customer and customer.sales_manager_id:  # pyright: ignore[reportGeneralTypeIssues]
-                    invoice.status = "pending_sales"  # pyright: ignore[reportAttributeAccessIssue]
-                else:
-                    self._route_to_approval_or_customer(invoice)
+                self._route_on_submit(invoice, customer)
 
                 invoice.approver_id = approver_id  # pyright: ignore[reportAttributeAccessIssue]
                 invoice.approved_at = cst_now().strftime("%Y-%m-%d %H:%M:%S")  # pyright: ignore[reportAttributeAccessIssue]
