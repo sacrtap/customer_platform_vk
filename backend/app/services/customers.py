@@ -306,6 +306,7 @@ class CustomerService:
                 - manager_id: 运营经理 ID
                 - settlement_type: 结算方式
                 - is_key_customer: 是否重点客户
+                - require_reconciliation: 是否对账（NULL 视为否）
             sort_by: 排序字段，可选值：id, company_id, name, created_at, updated_at（默认 id）
             sort_order: 排序方向，asc 或 desc（默认 asc）
 
@@ -410,6 +411,19 @@ class CustomerService:
                     or_(
                         Customer.is_disabled.is_(False),
                         Customer.is_disabled.is_(None),
+                    )
+                )
+
+        # 是否对账筛选：require_reconciliation 存在历史 NULL 值，NULL 视为「否」
+        # （与 billing.submit 分流口径一致），故筛选「否」必须兼容 NULL
+        if (require_reconciliation := filters.get("require_reconciliation")) is not None:
+            if require_reconciliation:
+                conditions.append(Customer.require_reconciliation.is_(True))
+            else:
+                conditions.append(
+                    or_(
+                        Customer.require_reconciliation.is_(False),
+                        Customer.require_reconciliation.is_(None),
                     )
                 )
 

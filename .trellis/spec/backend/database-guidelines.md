@@ -513,16 +513,18 @@ stmt = (
 
 ---
 
-## 可空布尔筛选的 NULL 语义（是否结算/是否停用）
+## 可空布尔筛选的 NULL 语义（是否结算/是否停用/是否对账）
 
-[来源: 2026-09-20 — 客户筛选新增 `is_settlement_enabled` / `is_disabled`]
+[来源: 2026-09-20 — 客户筛选新增 `is_settlement_enabled` / `is_disabled`；
+2026-12-02 — 新增 `require_reconciliation`（是否对账，NULL 视为否）]
 
-客户表两个可空布尔字段，NULL 语义**必须按「模型默认值」补齐**，且两个字段处理**不对称**：
+客户表三个可空布尔字段，NULL 语义**必须按「模型默认值」补齐**，且处理**不对称**：
 
 | 字段 | 模型默认 | NULL 含义 | 筛选「是」 | 筛选「否」 |
 |---|---|---|---|---|
 | `is_settlement_enabled` | `True` | 结算中 | `or_(is_(True), is_(None))` | `is_(False)` |
 | `is_disabled` | `False` | 未停用 | `is_(True)` | `or_(is_(False), is_(None))` |
+| `require_reconciliation` | `False` | 不对账 | `is_(True)` | `or_(is_(False), is_(None))` |
 
 ```python
 # 是否结算：NULL = 结算中 → 筛「是」兼容 NULL，筛「否」严格 false
@@ -538,9 +540,19 @@ if (is_disabled := filters.get("is_disabled")) is not None:
         conditions.append(Customer.is_disabled.is_(True))
     else:
         conditions.append(or_(Customer.is_disabled.is_(False), Customer.is_disabled.is_(None)))
+
+# 是否对账：NULL = 否（与 billing.submit 分流口径一致）→ 筛「否」兼容 NULL
+if (require_reconciliation := filters.get("require_reconciliation")) is not None:
+    if require_reconciliation:
+        conditions.append(Customer.require_reconciliation.is_(True))
+    else:
+        conditions.append(or_(Customer.require_reconciliation.is_(False), Customer.require_reconciliation.is_(None)))
 ```
 
-> **Warning**: 迁移里这两个字段都是 `nullable=True` 且无 server_default（见 `05c6bedcf166_initial_schema.py`），历史行可能为 NULL。若不做 NULL 兼容，筛选结果会漏掉历史数据。
+> **导出同源**：列表接口与导出接口（`/customers`、`/customers/export`）必须各自解析同一组布尔筛选参数，
+> 否则「先筛选后导出」会导出未过滤的全量。新增筛选参数时两处一起改，前端 `buildParams` 自动复用。
+
+> **Warning**: 迁移里这三个字段都是 `nullable=True` 且无 server_default（见 `05c6bedcf166_initial_schema.py`），历史行可能为 NULL。若不做 NULL 兼容，筛选结果会漏掉历史数据。
 >
 > 对比：`is_key_customer` / `is_real_estate` 后端既有实现是 `== value` 比较，NULL 行恒不匹配（SQL 三值逻辑），这是既有行为，未改。新增布尔筛选时先查字段默认值与迁移历史，再决定哪一侧兼容 NULL。
 

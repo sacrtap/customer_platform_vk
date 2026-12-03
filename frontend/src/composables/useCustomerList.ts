@@ -33,6 +33,7 @@ export function useCustomerList() {
     is_real_estate: null as boolean | null,
     is_settlement_enabled: null as boolean | null,
     is_disabled: null as boolean | null,
+    require_reconciliation: null as boolean | null,
     settlement_type: '',
     incomplete_profile: false,
     mine: false,
@@ -112,6 +113,8 @@ export function useCustomerList() {
     if (filters.is_settlement_enabled !== null)
       params.is_settlement_enabled = filters.is_settlement_enabled
     if (filters.is_disabled !== null) params.is_disabled = filters.is_disabled
+    if (filters.require_reconciliation !== null)
+      params.require_reconciliation = filters.require_reconciliation
     if (filters.settlement_type) params.settlement_type = filters.settlement_type
     if (filters.erp_system) params.erp_system = filters.erp_system
     if (filters.cooperation_status) params.cooperation_status = filters.cooperation_status
