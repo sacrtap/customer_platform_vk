@@ -1348,3 +1348,26 @@ fixture 客户名 10 汉字、新增全列横向溢出断言。
 ### Status
 
 [OK] **Completed**
+
+
+## Session 54: 客户管理列表新增「是否对账」筛选
+<!-- trellis-session: v=2 fp=0a4fb09e341c7e11 -->
+
+**Date**: 2026-12-03
+**Task**: 客户管理列表新增「是否对账」筛选
+**Branch**: `main`
+
+### Summary
+
+客户管理列表「更多」筛选区新增是否对账下拉；列表与导出接口按 require_reconciliation 过滤，NULL 视为否（筛否兼容历史 NULL）；补齐 service 单测、列表/导出集成测试与前端参数测试；规范沉淀布尔筛选 NULL 语义与导出同源规则。PR #145 已合并（merge 3afe1e9）。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `4b6a615` | feat(customers): 客户管理列表新增「是否对账」筛选 |
+| `2246ee2` | chore(task): 回填客户对账筛选任务的分支与 PR 信息 |
+
+### Status
+
+[OK] **Completed**
