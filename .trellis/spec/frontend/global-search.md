@@ -62,6 +62,11 @@ Source of truth: `frontend/src/components/layout/GlobalSearch.vue` +
 `test_layout_shell.spec.ts`, `test_design_tokens.spec.ts`,
 `test_responsive.spec.ts` in sync with this table.
 
+**E2E 选择器统一入口**：`frontend/tests/e2e/test-helpers.ts` 的
+`GLOBAL_SEARCH_SELECTORS`（`container` / `input` / `box` / `panel` / `header`）。
+类名变化时只改该常量，spec 不再重复硬编码。容器 role/aria-label 契约由
+`顶栏无障碍 @smoke`（K04）在 PR 门禁覆盖。
+
 | Element | Selector | Notes |
 |---|---|---|
 | Search container | `.global-search` / `[role="search"]` | carries `aria-label="全局搜索"` |

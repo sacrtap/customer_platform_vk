@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures'
-import { suppressUpgradeAnnouncement } from './test-helpers'
+import { suppressUpgradeAnnouncement, GLOBAL_SEARCH_SELECTORS } from './test-helpers'
 
 /**
  * 响应式断点测试
@@ -483,15 +483,15 @@ test.describe('响应式断点测试', () => {
       await suppressUpgradeAnnouncement(page)
       await page.waitForLoadState('networkidle')
 
-      const searchStyles = await page.evaluate(() => {
-        const search = document.querySelector('.header-search')
+      const searchStyles = await page.evaluate((headerSelector) => {
+        const search = document.querySelector(headerSelector)
         if (!search) return null
         const styles = getComputedStyle(search)
         return {
           flexBasis: styles.flexBasis,
           maxWidth: styles.maxWidth,
         }
-      })
+      }, GLOBAL_SEARCH_SELECTORS.header)
 
       expect(searchStyles).not.toBeNull()
       expect(searchStyles!.flexBasis).toBe('100%')

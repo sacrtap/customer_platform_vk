@@ -20,6 +20,26 @@ export const TEST_CONFIG = {
   adminPassword: 'admin123',
 }
 
+/**
+ * 顶栏全局搜索（GlobalSearch.vue + AppHeader.vue）E2E DOM 契约。
+ *
+ * 组件重构时只改这里，避免选择器散落在多个 spec（2026-12-07 定时 Full E2E
+ * 8 例因 `.search` 旧类名漂移失败）。语义属性（role/aria-label）优先，
+ * 类名仅用于样式断言。
+ */
+export const GLOBAL_SEARCH_SELECTORS = {
+  /** 搜索容器：role="search" + aria-label="全局搜索" */
+  container: '.global-search',
+  /** 输入框（role="combobox"），`/` 快捷键聚焦 */
+  input: '.global-search input',
+  /** 圆角 14px 的搜索框 */
+  box: '.global-search .search-box',
+  /** 结果面板（role="listbox"） */
+  panel: '.search-panel',
+  /** ≤640px 换行全宽的顶栏搜索容器（AppHeader 传入的类） */
+  header: '.header-search',
+} as const
+
 /** 生成唯一的测试公司 ID（避免冲突）— company_id 在数据库中为 INTEGER (int32) 类型，最大值 2147483647 */
 export function generateTestCompanyId(_suffix: string = ''): number {
   // 使用时间戳后6位 + 随机4位，确保在 int32 范围内（最大 ~999999999）

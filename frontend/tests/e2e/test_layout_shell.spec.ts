@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures'
+import { GLOBAL_SEARCH_SELECTORS } from './test-helpers'
 
 /**
  * 布局框架测试
@@ -247,7 +248,7 @@ test.describe('布局框架', () => {
     test('C12: 搜索框 role="search" + aria-label="全局搜索"', async ({
       authenticatedPage: page,
     }) => {
-      const search = page.locator('.global-search')
+      const search = page.locator(GLOBAL_SEARCH_SELECTORS.container)
       await expect(search).toBeVisible()
       await expect(search).toHaveAttribute('role', 'search')
       await expect(search).toHaveAttribute('aria-label', '全局搜索')
@@ -261,18 +262,18 @@ test.describe('布局框架', () => {
       await page.keyboard.press('/')
 
       // 验证搜索框获得焦点
-      const searchInput = page.locator('.global-search input')
+      const searchInput = page.locator(GLOBAL_SEARCH_SELECTORS.input)
       await expect(searchInput).toBeFocused()
     })
 
     test('C14: 搜索框 Enter 触发搜索跳转', async ({ authenticatedPage: page }) => {
-      const searchInput = page.locator('.global-search input')
+      const searchInput = page.locator(GLOBAL_SEARCH_SELECTORS.input)
 
       // 填入搜索关键词
       await searchInput.fill('客户')
 
       // 面板出现匹配的模块项
-      const panel = page.locator('.search-panel')
+      const panel = page.locator(GLOBAL_SEARCH_SELECTORS.panel)
       await expect(panel).toBeVisible()
 
       // Enter 选中首个匹配项并跳转

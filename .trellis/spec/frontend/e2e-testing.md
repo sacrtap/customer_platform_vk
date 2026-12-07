@@ -226,8 +226,9 @@ origins: [] } })` 自建 context 登录，**不吃** global-setup 的 storageSta
 
 **规则**：
 
-1. 改 AppHeader / GlobalSearch / 布局 DOM 的类名或结构时，全仓排查选择器：
-   `rg "\.search\b|\.search input|\.global-search|\.header-search" tests/e2e`。
+1. 顶栏搜索选择器统一从 `frontend/tests/e2e/test-helpers.ts` 的
+   `GLOBAL_SEARCH_SELECTORS` 导入（`container` / `input` / `box` / `panel` /
+   `header`）；组件类名变化时只改这一处常量，spec 不重复硬编码。
 2. 选择器优先锚定**语义属性**（`[role="search"]`、`[aria-label="全局搜索"]`），
    样式类名只用于样式断言。语义属性不随类名重构漂移。
 3. 组件重构 PR 若触及布局/顶栏/全局搜索，本地至少跑受影响的 spec 文件：
@@ -235,8 +236,9 @@ origins: [] } })` 自建 context 登录，**不吃** global-setup 的 storageSta
    或 `gh workflow run e2e-full.yml --ref <branch>` 手动跑全量。
 4. 交互断言对准当前实现结果（面板可见、URL 变化），不要沿用已删除的提示
    （message）语义。
-5. 新写顶栏/搜索类用例时，若行为变化较大，考虑加 `@smoke` 让 PR 门禁覆盖到
-   最关键的 1-2 条（如容器 role/aria-label），避免同类漂移再等一周。
+5. 「顶栏无障碍」组已标记 `@smoke`（K04 容器 role/aria-label + K05 SVG
+   aria-hidden）：容器契约类漂移在 PR 门禁即暴露，不必再等每周全量。
+   新增关键布局契约断言时，优先放进该 `@smoke` 组，而非另开不带标签的 spec。
 
 ---
 
