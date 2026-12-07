@@ -1704,7 +1704,8 @@ async def rollback_invoice(request: Request, invoice_id: int):
     """回退至上一步审核（理由必填）
 
     pending_ops → draft（billing:ops_approve + 客户指定运营经理身份）；
-    pending_sales → pending_ops（billing:sales_approve + 客户指定销售经理身份）。
+    pending_sales → pending_ops（billing:sales_approve + 客户指定销售经理身份）；
+    pending_customer → pending_sales（billing:confirm，与客户确认同口径，无身份校验）。
 
     权限点随结算单当前状态变化，故不走 require_permission 装饰器，
     由 ensure_permission 按当前节点动态校验（见 test_permission_drift.py 豁免登记）。
@@ -1732,6 +1733,7 @@ async def rollback_invoice(request: Request, invoice_id: int):
     rollback_permission = {
         "pending_ops": "billing:ops_approve",
         "pending_sales": "billing:sales_approve",
+        "pending_customer": "billing:confirm",
     }.get(invoice_before.status)  # pyright: ignore[reportArgumentType]
     if rollback_permission is None:
         return json(

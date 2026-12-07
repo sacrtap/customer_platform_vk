@@ -92,3 +92,18 @@ describe('结算单详情 - 移除减免', () => {
     }
   })
 })
+
+describe('结算单详情 - 客户确认节点回退', () => {
+  it('pending_customer 渲染「回退」，点击 emit rollback id', async () => {
+    const w = mountDrawer({ ...baseInvoice, status: 'pending_customer' })
+    const btn = w.findAll('button').find((b) => b.text() === '回退')
+    expect(btn).toBeDefined()
+    await btn!.trigger('click')
+    expect(w.emitted('rollback')?.[0]).toEqual([1])
+  })
+
+  it('pending_discount_approval（减免审批中）不渲染客户确认回退', () => {
+    const w = mountDrawer({ ...baseInvoice, status: 'pending_discount_approval' })
+    expect(w.findAll('button').some((b) => b.text() === '回退')).toBe(false)
+  })
+})

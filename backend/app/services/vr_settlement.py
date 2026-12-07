@@ -30,10 +30,12 @@ _DISCOUNT_EDITABLE_STATUSES = (
 )
 
 # 回退目标映射：当前节点 → 上一步。pending_discount_approval 的回退由
-# reject_discount 承担（退回 pending_sales，理由必填）；pending_customer 及以后不回退。
+# reject_discount 承担（退回 pending_sales，理由必填）；customer_confirmed 及以后不回退。
+# pending_customer → pending_sales：客户确认前打回销售审批，便于销售重新核对/调整减免。
 _VR_ROLLBACK_TARGETS = {
     "pending_cs_supervisor": "draft",
     "pending_sales": "pending_cs_supervisor",
+    "pending_customer": "pending_sales",
 }
 
 # 可取消的状态（非终态；customer_confirmed/completed/cancelled 不可取消）
@@ -343,7 +345,8 @@ class VrSettlementService:
         """回退至上一步审核（理由由路由层校验必填后传入）
 
         pending_cs_supervisor → draft：仅权限校验（与 confirm_cs_supervisor 一致，无身份校验）；
-        pending_sales → pending_cs_supervisor：操作人必须为该客户指定的销售（与 confirm_sales 一致）。
+        pending_sales → pending_cs_supervisor：操作人必须为该客户指定的销售（与 confirm_sales 一致）；
+        pending_customer → pending_sales：操作人必须为该客户指定的销售（与 confirm_customer 一致）。
         仅改 status；cs_supervisor_confirmed_*/sales_confirmed_* 保留作审计轨迹。
         """
         settlement = await self.get_settlement_by_id(settlement_id)
@@ -355,7 +358,7 @@ class VrSettlementService:
         if target is None:
             return False, f"当前状态（{settlement.status}）不支持回退"
 
-        if settlement.status == "pending_sales":  # pyright: ignore[reportGeneralTypeIssues]
+        if settlement.status in ("pending_sales", "pending_customer"):  # pyright: ignore[reportGeneralTypeIssues]
             customer = await self._get_customer(settlement.customer_id)  # pyright: ignore[reportArgumentType]
             if not customer:
                 return False, "客户不存在"

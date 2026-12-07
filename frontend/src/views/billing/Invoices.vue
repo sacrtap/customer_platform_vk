@@ -280,6 +280,14 @@
             客户确认
           </button>
           <button
+            v-if="can('billing:confirm') && (record as Invoice).status === 'pending_customer'"
+            class="btn"
+            style="padding: 4px 10px; font-size: 12px; margin-left: 4px"
+            @click.stop="handleSingleAction(record as Invoice, 'rollback')"
+          >
+            回退
+          </button>
+          <button
             v-if="can('billing:confirm') && (record as Invoice).status === 'customer_confirmed'"
             class="btn btn-primary-sm"
             style="padding: 4px 10px; font-size: 12px; margin-left: 4px"

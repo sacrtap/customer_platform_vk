@@ -310,13 +310,11 @@
               审批驳回
             </button>
           </template>
-          <button
-            v-if="can('billing:confirm') && invoice.status === 'pending_customer'"
-            class="btn primary"
-            @click="emit('confirm', invoice.id)"
-          >
-            客户确认
-          </button>
+          <template v-if="can('billing:confirm') && invoice.status === 'pending_customer'">
+            <button class="btn primary" @click="emit('confirm', invoice.id)">客户确认</button>
+            <!-- 回退至销售确认：与客户确认同权限（后端 pending_customer → pending_sales） -->
+            <button class="btn" @click="emit('rollback', invoice.id)">回退</button>
+          </template>
           <button
             v-if="can('billing:confirm') && invoice.status === 'customer_confirmed'"
             class="btn primary"

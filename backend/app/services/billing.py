@@ -109,10 +109,12 @@ _INVOICE_DISCOUNT_EDITABLE_STATUSES = (
 )
 
 # 回退目标映射：当前节点 → 上一步。pending_discount_approval 的回退由既有
-# reject_discount 承担（其退回点即上一步，理由必填）；pending_customer 及以后不回退。
+# reject_discount 承担（其退回点即上一步，理由必填）；customer_confirmed 及以后不回退。
+# pending_customer → pending_sales：客户确认前打回销售确认，便于销售重新核对/调整减免。
 _INVOICE_ROLLBACK_TARGETS = {
     "pending_ops": "draft",
     "pending_sales": "pending_ops",
+    "pending_customer": "pending_sales",
 }
 
 
@@ -2491,7 +2493,9 @@ class InvoiceService:
         """回退至上一步审核（理由由路由层校验必填后传入）
 
         pending_ops → draft：操作人必须为该客户指定的运营经理；
-        pending_sales → pending_ops：操作人必须为该客户指定的销售经理。
+        pending_sales → pending_ops：操作人必须为该客户指定的销售经理；
+        pending_customer → pending_sales：与 confirm_invoice 同口径（路由
+        ``billing:confirm`` + 数据可见性），不校验客户指定销售身份。
         仅改 status；ops_confirmed_*/sales_confirmed_* 等历史确认字段保留作审计轨迹。
         """
         invoice = await self.get_invoice_by_id(invoice_id)
@@ -2510,7 +2514,7 @@ class InvoiceService:
         if invoice.status == "pending_ops":  # pyright: ignore[reportGeneralTypeIssues]
             if customer.manager_id != user_id:  # pyright: ignore[reportGeneralTypeIssues]
                 return False, "您不是该客户指定的运营经理，无权回退"
-        else:
+        elif invoice.status == "pending_sales":  # pyright: ignore[reportGeneralTypeIssues]
             if customer.sales_manager_id != user_id:  # pyright: ignore[reportGeneralTypeIssues]
                 return False, "您不是该客户指定的销售经理，无权回退"
 

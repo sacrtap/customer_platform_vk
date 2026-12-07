@@ -335,6 +335,34 @@ class TestRollback:
         assert settlement.status == "pending_sales"
 
     @pytest.mark.asyncio
+    async def test_rollback_customer_to_pending_sales(self, service, mock_db_session):
+        """客户确认节点回退 → pending_sales（指定销售可回退，与 confirm_customer 同源身份校验）"""
+        settlement = _settlement(status="pending_customer")
+        customer = Customer(id=100, name="x", sales_manager_id=5)
+        mock_db_session.execute = AsyncMock(
+            side_effect=[_result(scalar_one=settlement), _result(scalar_one=customer)]
+        )
+        ok, message = await service.rollback_settlement(
+            1, user_id=5, comment="客户要求重新核对减免"
+        )
+        assert ok is True
+        assert message == "已回退至上一步"
+        assert settlement.status == "pending_sales"
+
+    @pytest.mark.asyncio
+    async def test_rollback_customer_rejects_non_sales(self, service, mock_db_session):
+        """客户确认节点回退：非指定销售 → 身份校验拒绝"""
+        settlement = _settlement(status="pending_customer")
+        customer = Customer(id=100, name="x", sales_manager_id=5)
+        mock_db_session.execute = AsyncMock(
+            side_effect=[_result(scalar_one=settlement), _result(scalar_one=customer)]
+        )
+        ok, msg = await service.rollback_settlement(1, user_id=99, comment="客户要求重新核对减免")
+        assert ok is False
+        assert msg == "您不是该客户指定的销售，无权回退"
+        assert settlement.status == "pending_customer"
+
+    @pytest.mark.asyncio
     async def test_rollback_rejects_unsupported_status(self, service, mock_db_session):
         """draft / pending_discount_approval 等 → 不支持回退（后者由驳回承担）"""
         settlement = _settlement(status="draft")

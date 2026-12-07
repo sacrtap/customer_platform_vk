@@ -226,6 +226,10 @@
             <a-tooltip v-else :content="salesDisabledTip" position="top">
               <span class="btn primary disabled">客户确认</span>
             </a-tooltip>
+            <!-- 回退至销售审批：与客户确认同权限 + 同身份校验（后端 pending_customer → pending_sales） -->
+            <button v-if="canConfirmSales" class="btn" @click="emit('rollback', settlement.id)">
+              回退
+            </button>
           </template>
           <!-- 重试扣款：非指定销售时禁用（与客户确认同源身份校验） -->
           <button
