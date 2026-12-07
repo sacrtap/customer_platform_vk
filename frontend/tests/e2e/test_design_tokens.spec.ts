@@ -151,7 +151,7 @@ test.describe('设计令牌验证', () => {
 
   test('B06: 搜索框样式', async ({ authenticatedPage: page }) => {
     const searchStyles = await page.evaluate(() => {
-      const search = document.querySelector('.search')
+      const search = document.querySelector('.global-search .search-box')
       if (!search) return null
       const styles = getComputedStyle(search)
       return {

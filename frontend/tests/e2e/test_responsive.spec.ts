@@ -484,7 +484,7 @@ test.describe('响应式断点测试', () => {
       await page.waitForLoadState('networkidle')
 
       const searchStyles = await page.evaluate(() => {
-        const search = document.querySelector('.search')
+        const search = document.querySelector('.header-search')
         if (!search) return null
         const styles = getComputedStyle(search)
         return {

@@ -54,3 +54,25 @@ cd backend && .venv/bin/pytest tests/integration/test_customers_api.py -k search
 cd frontend && pnpm vitest run src/components/layout/__tests__/GlobalSearch.test.ts
 cd frontend && pnpm type-check
 ```
+
+## DOM contract (E2E selectors)
+
+Source of truth: `frontend/src/components/layout/GlobalSearch.vue` +
+`AppHeader.vue`. Keep E2E selectors in `tests/e2e/test_accessibility.spec.ts`,
+`test_layout_shell.spec.ts`, `test_design_tokens.spec.ts`,
+`test_responsive.spec.ts` in sync with this table.
+
+| Element | Selector | Notes |
+|---|---|---|
+| Search container | `.global-search` / `[role="search"]` | carries `aria-label="全局搜索"` |
+| Input | `.global-search input` | `role="combobox"`, `/` focuses it |
+| Rounded box | `.global-search .search-box` | `border-radius: 14px` |
+| Panel | `.search-panel` | `role="listbox"`, visible when open |
+| Mobile full width | `.header-search` | `flex-basis: 100%` at ≤640px (set in `AppHeader.vue`) |
+
+Enter semantics: selects the highlighted or first option and navigates
+(module route or `/customers/:id`). It no longer shows an Arco message — do not
+assert `.arco-message-*` for Enter behavior.
+
+[来源: 2026-12-07 — 定时 Full E2E 8 例因 `.search` 旧类名失败；见
+`e2e-testing.md` 的「顶栏组件重构后选择器漂移」]

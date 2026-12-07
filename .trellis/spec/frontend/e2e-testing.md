@@ -201,6 +201,45 @@ origins: [] } })` 自建 context 登录，**不吃** global-setup 的 storageSta
 
 ---
 
+## 顶栏组件重构后选择器漂移：`@smoke` 子集的系统性盲区
+
+[来源: 2026-12-07 — 定时 Full E2E #47726071165 红 8 例，全部找不到搜索框]
+
+**症状**：PR Checks 全绿，每周定时 `Full E2E Suite` 稳定失败 8 例：
+`test_accessibility` K04/K07/K08、`test_layout_shell` C12/C13/C14、
+`test_design_tokens` B06、`test_responsive` J12，报
+`locator('.search'): element(s) not found`。
+
+**根因**：`232a0c9 feat(search): 全局搜索支持模块与客户跳转`（12-02）重写了顶栏
+搜索组件，DOM 契约整体改变，E2E 选择器一处未同步：
+
+| 断言目标 | 重构前 | 重构后 |
+|---|---|---|
+| 搜索容器（role/aria-label） | `.search` | `.global-search` |
+| 输入框 | `.search input` | `.global-search input` |
+| 14px 圆角 | `.search` 自身 | `.search-box` |
+| ≤640px 换行全宽 | `.search` | `.header-search`（AppHeader 传入） |
+| Enter 行为 | 弹 Arco message | 选中首个结果 `router.push` |
+
+这 4 个 spec 均无 `@smoke` 标签，而 PR Checks 的 E2E job 只跑
+`--grep="@smoke"`；全量只在每周定时任务执行——漂移引入后最长一周才暴露。
+
+**规则**：
+
+1. 改 AppHeader / GlobalSearch / 布局 DOM 的类名或结构时，全仓排查选择器：
+   `rg "\.search\b|\.search input|\.global-search|\.header-search" tests/e2e`。
+2. 选择器优先锚定**语义属性**（`[role="search"]`、`[aria-label="全局搜索"]`），
+   样式类名只用于样式断言。语义属性不随类名重构漂移。
+3. 组件重构 PR 若触及布局/顶栏/全局搜索，本地至少跑受影响的 spec 文件：
+   `npx playwright test tests/e2e/test_accessibility.spec.ts tests/e2e/test_layout_shell.spec.ts --project=chromium`；
+   或 `gh workflow run e2e-full.yml --ref <branch>` 手动跑全量。
+4. 交互断言对准当前实现结果（面板可见、URL 变化），不要沿用已删除的提示
+   （message）语义。
+5. 新写顶栏/搜索类用例时，若行为变化较大，考虑加 `@smoke` 让 PR 门禁覆盖到
+   最关键的 1-2 条（如容器 role/aria-label），避免同类漂移再等一周。
+
+---
+
 ## See Also
 
 - [Component Guidelines](./component-guidelines.md) — Arco modal Teleport 行为、
