@@ -2969,6 +2969,28 @@ class TestInvoiceService_ManagerFiltersAndSkip:
         assert invoice.status == "pending_ops"
 
     @pytest.mark.asyncio
+    async def test_rollback_pending_customer_to_pending_sales(self, invoice_service):
+        """pending_customer → pending_sales：客户确认节点打回销售确认
+
+        权限口径与 confirm_invoice 一致（路由 billing:confirm + 数据可见性），
+        不校验客户指定销售身份，故任意通过路由鉴权的操作人都可回退。
+        """
+        invoice = self._invoice("pending_customer", invoice_id=1)
+        customer = self._customer(100, manager_id=1, sales_manager_id=2)
+
+        with (
+            patch.object(InvoiceService, "get_invoice_by_id", AsyncMock(return_value=invoice)),
+            patch.object(InvoiceService, "_get_customer", AsyncMock(return_value=customer)),
+        ):
+            success, message = await invoice_service.rollback_invoice(
+                invoice_id=1, user_id=99, comment="客户要求重新核对减免"
+            )
+
+        assert success is True
+        assert message == "已回退至上一步"
+        assert invoice.status == "pending_sales"
+
+    @pytest.mark.asyncio
     async def test_rollback_rejects_non_manager(self, invoice_service):
         """非客户指定运营经理 → 身份校验拒绝"""
         invoice = self._invoice("pending_ops", invoice_id=1)

@@ -250,6 +250,18 @@
           >
             客户确认
           </button>
+          <button
+            v-if="
+              can('vr_settlement:confirm') &&
+              (record as VrSettlement).status === 'pending_customer' &&
+              canConfirmSales(record as VrSettlement)
+            "
+            class="btn"
+            style="padding: 4px 10px; font-size: 12px; margin-left: 4px"
+            @click.stop="handleSingleAction(record as VrSettlement, 'rollback')"
+          >
+            回退
+          </button>
           <!-- 重试扣款（需为该客户指定销售，与后端 retry_deduction 同源） -->
           <button
             v-if="

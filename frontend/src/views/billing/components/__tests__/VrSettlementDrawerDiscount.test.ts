@@ -212,6 +212,25 @@ describe('VR 结算单详情 - 客户确认按钮身份门禁', () => {
     }
   })
 
+  it('客户确认节点：指定销售渲染「回退」，点击 emit rollback id', async () => {
+    userState.userId = 7
+    const w = mountDrawer(pendingCustomer)
+    const btn = w.findAll('button').find((b) => b.text() === '回退')
+    expect(btn).toBeDefined()
+    await btn!.trigger('click')
+    expect(w.emitted('rollback')?.[0]).toEqual([1])
+  })
+
+  it('客户确认节点：非指定销售不渲染「回退」', () => {
+    userState.userId = 99
+    try {
+      const w = mountDrawer(pendingCustomer)
+      expect(w.findAll('button').some((b) => b.text() === '回退')).toBe(false)
+    } finally {
+      userState.userId = 7
+    }
+  })
+
   it('重试扣款：指定销售可点击；非指定销售禁用', () => {
     const confirmed = {
       ...baseSettlement,
