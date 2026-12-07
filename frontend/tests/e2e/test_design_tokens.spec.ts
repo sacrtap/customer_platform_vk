@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures'
+import { GLOBAL_SEARCH_SELECTORS } from './test-helpers'
 
 /**
  * 设计令牌验证测试
@@ -150,15 +151,15 @@ test.describe('设计令牌验证', () => {
   })
 
   test('B06: 搜索框样式', async ({ authenticatedPage: page }) => {
-    const searchStyles = await page.evaluate(() => {
-      const search = document.querySelector('.search')
+    const searchStyles = await page.evaluate((boxSelector) => {
+      const search = document.querySelector(boxSelector)
       if (!search) return null
       const styles = getComputedStyle(search)
       return {
         borderRadius: styles.borderRadius,
         borderColor: styles.borderColor,
       }
-    })
+    }, GLOBAL_SEARCH_SELECTORS.box)
 
     expect(searchStyles).not.toBeNull()
     expect(searchStyles!.borderRadius).toBe('14px')

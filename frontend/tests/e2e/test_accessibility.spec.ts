@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures'
+import { GLOBAL_SEARCH_SELECTORS } from './test-helpers'
 
 /**
  * 无障碍测试
@@ -47,11 +48,11 @@ test.describe('无障碍测试', () => {
     })
   })
 
-  test.describe('顶栏无障碍', () => {
+  test.describe('顶栏无障碍 @smoke', () => {
     test('K04: 搜索框 role="search" + aria-label="全局搜索"', async ({
       authenticatedPage: page,
     }) => {
-      const search = page.locator('.search')
+      const search = page.locator(GLOBAL_SEARCH_SELECTORS.container)
       await expect(search).toBeVisible()
       await expect(search).toHaveAttribute('role', 'search')
       await expect(search).toHaveAttribute('aria-label', '全局搜索')
@@ -105,23 +106,24 @@ test.describe('无障碍测试', () => {
       await page.keyboard.press('/')
 
       // 验证搜索框获得焦点
-      const searchInput = page.locator('.search input')
+      const searchInput = page.locator(GLOBAL_SEARCH_SELECTORS.input)
       await expect(searchInput).toBeFocused()
     })
 
-    test('K08: Enter 键在搜索框中触发搜索', async ({ authenticatedPage: page }) => {
-      const searchInput = page.locator('.search input')
+    test('K08: Enter 键在搜索框中触发搜索跳转', async ({ authenticatedPage: page }) => {
+      const searchInput = page.locator(GLOBAL_SEARCH_SELECTORS.input)
 
-      // 聚焦搜索框并输入
+      // 聚焦搜索框并输入关键词
       await searchInput.click()
-      await searchInput.fill('测试')
-      await page.keyboard.press('Enter')
+      await searchInput.fill('客户')
 
-      // 验证出现搜索提示消息
-      const message = page.locator(
-        '.arco-message-info, .arco-message-warning, .arco-message-success'
-      )
-      await expect(message.first()).toBeVisible({ timeout: 5000 })
+      // 面板出现匹配的模块项
+      const panel = page.locator(GLOBAL_SEARCH_SELECTORS.panel)
+      await expect(panel).toBeVisible()
+
+      // Enter 选中首个匹配项并跳转
+      await searchInput.press('Enter')
+      await expect(page).toHaveURL(/\/customers/)
     })
   })
 
