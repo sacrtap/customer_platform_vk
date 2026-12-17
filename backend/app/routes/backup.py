@@ -285,7 +285,7 @@ async def restore_backup(request: Request, record_id: int):
 async def upload_backup_file(request: Request):
     """上传本地备份文件并做 pg_restore --list 校验（恢复前检查）"""
     try:
-        uploaded = request.files.get("file")
+        uploaded = (request.files or {}).get("file")
         if uploaded is None:
             return json({"code": 400, "message": "请选择要上传的备份文件"}, status=400)
 
