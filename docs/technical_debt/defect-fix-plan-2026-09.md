@@ -11,14 +11,12 @@
 | 编号 | 严重程度 | 模块 | 缺陷描述 |
 |------|---------|------|---------|
 | DF-01 | 🔴 高 | 客户管理 | 「结算周期」字段取值在三个表单中不一致 |
-| DF-02 | 🔴 高 | 客户管理 | 「账号类型」字段选项在两个表单中不一致 |
 | DF-03 | 🟡 中 | 客户管理 | AddCustomerModal 未传 `industry_type_id` 给后端 create API |
-| DF-04 | 🟡 中 | 客户管理 | CustomerFormModal company_id 使用 `a-input` 而非 `a-input-number` |
 | DF-05 | 🔴 高 | 结算单 | InvoiceFilters 状态选项缺失 `pending_ops` 和 `pending_sales` |
 | DF-06 | 🔴 高 | 结算单 | CustomerInvoicesTab 状态映射缺失多角色协作状态 |
 | DF-07 | 🟡 中 | 结算单 | InvoiceFilters 缺少重置事件实现 |
 | DF-08 | 🟡 中 | 客户管理 | EditCustomerDialog 规模等级选项与 CustomerBatchEditModal 不一致 |
-| DF-09 | 🟡 中 | 客户管理 | EditCustomerDialog `is_real_estate` 使用 `a-switch`（二态）vs AddCustomerModal 使用 `a-switch`（二态）vs CustomerFormModal 使用 `a-select`（三态）不一致 |
+| DF-09 | 🟡 中 | 客户管理 | EditCustomerDialog `is_real_estate` 使用 `a-switch`（二态）vs AddCustomerModal 使用 `a-switch`（二态）vs CustomerBatchEditModal 使用 `a-select`（三态）不一致 |
 | DF-10 | 🟡 中 | 客户管理 | 后端 `create_customer` 未接收 `industry_type_id` 字段传入 Customer 模型（只用于创建 Profile） |
 | DF-11 | 🟢 低 | 客户管理 | 三个表单「销售经理」字段标签不一致（"销售经理" vs "商务经理"） |
 | DF-12 | 🟡 中 | 结算单 | `price_policy` 前端使用 `pricing/tiered/yearly`，后端 `PricingRule.pricing_type` 使用 `fixed/tiered/package`，命名空间冲突 |
@@ -38,7 +36,6 @@
 | 组件 | 提供的选项 | 缺失项 |
 |------|-----------|--------|
 | `AddCustomerModal.vue` (L77-79) | monthly, quarterly, yearly | ❌ 缺 daily, weekly |
-| `CustomerFormModal.vue` (L90-93) | daily, weekly, monthly, quarterly | ❌ 缺 yearly |
 | `CustomerBatchEditModal.vue` (L113-115) | monthly, quarterly, yearly | ❌ 缺 daily, weekly |
 | `EditCustomerDialog.vue` (L81-85) | daily, weekly, monthly, quarterly, yearly | ✅ 完整 |
 | 后端 `SETTLEMENT_CYCLE_MAP` (L124-130) | daily, weekly, monthly, quarterly, yearly | ✅ 完整 |
@@ -48,28 +45,7 @@
 
 **涉及文件**:
 - `frontend/src/views/customers/components/AddCustomerModal.vue` — 添加 daily, weekly 选项
-- `frontend/src/views/customers/components/CustomerFormModal.vue` — 添加 yearly 选项
 - `frontend/src/views/customers/components/CustomerBatchEditModal.vue` — 添加 daily, weekly 选项
-
----
-
-### DF-02: 「账号类型」字段选项不一致 🔴
-
-**影响范围**: 客户新增、编辑
-
-**问题分析**:
-
-| 组件 | 选项 |
-|------|------|
-| `AddCustomerModal.vue` (L42-44) | 正式账号, 客户测试账号, 内部账号 |
-| `CustomerBatchEditModal.vue` (L154-156) | 正式账号, 客户测试账号, 内部账号 |
-| `EditCustomerDialog.vue` (L41-43) | 正式账号, 客户测试账号, 内部账号 |
-| `CustomerFormModal.vue` (L39-40) | 正式账号, 测试账号 ❌ |
-
-**修复方案**: 将 `CustomerFormModal.vue` 的账号类型选项统一为：`正式账号, 客户测试账号, 内部账号`
-
-**涉及文件**:
-- `frontend/src/views/customers/components/CustomerFormModal.vue`
 
 ---
 
@@ -85,22 +61,6 @@
 
 **涉及文件**:
 - `frontend/src/api/customers.ts`
-
----
-
-### DF-04: CustomerFormModal company_id 使用文本输入而非数字输入 🟡
-
-**影响范围**: 新建/编辑客户时的数据校验
-
-**问题分析**:
-- `CustomerFormModal.vue` (L21) 使用 `<a-input v-model="customerForm.company_id">` — company_id 是 `number | undefined` 类型，但用了文本输入框
-- `AddCustomerModal.vue` (L17-23) 正确使用了 `<a-input-number>`
-- `EditCustomerDialog.vue` (L28-34) 正确使用了 `<a-input-number>`
-
-**修复方案**: 将 `CustomerFormModal.vue` 的 company_id 字段从 `a-input` 改为 `a-input-number`
-
-**涉及文件**:
-- `frontend/src/views/customers/components/CustomerFormModal.vue`
 
 ---
 
@@ -182,7 +142,6 @@
 | 组件 | 控件类型 | 可选值 |
 |------|---------|--------|
 | `AddCustomerModal.vue` (L70) | `a-switch` | true/false（二态） |
-| `CustomerFormModal.vue` (L77-80) | `a-select` | true/false/null（三态） |
 | `EditCustomerDialog.vue` (L54) | `a-switch` | true/false（二态） |
 | `CustomerBatchEditModal.vue` (L79-87) | `a-select` | true/false/null（三态） |
 
@@ -196,7 +155,7 @@
 
 ### DF-10: 后端 create_customer 未接收部分新增字段 🟡
 
-**影响范围**: 通过 AddCustomerModal/CustomerFormModal 创建客户时，部分字段不会保存
+**影响范围**: 通过 AddCustomerModal 创建客户时，部分字段不会保存
 
 **问题分析**:
 - 后端 `CustomerService.create_customer` (L414-426) 只接收: `company_id, name, account_type, price_policy, manager_id, sales_manager_id, settlement_cycle, settlement_type, is_key_customer, is_real_estate, email`
@@ -219,7 +178,6 @@
 | 组件 | 标签文本 |
 |------|---------|
 | `AddCustomerModal.vue` (L106) | "销售经理" |
-| `CustomerFormModal.vue` (L117) | "商务经理" |
 | `EditCustomerDialog.vue` (L56) | "销售经理" |
 | `CustomerBatchEditModal.vue` (L32) | "商务经理" |
 | 后端模型字段名 (L39) | `sales_manager_id` — 注释为"销售负责人" |
@@ -297,7 +255,6 @@
 | 任务编号 | 缺陷编号 | 任务描述 | 预计工时 |
 |---------|---------|---------|---------|
 | T1 | DF-01 | 统一三个表单的结算周期选项为 5 项 | 15min |
-| T2 | DF-02 | 修正 CustomerFormModal 的账号类型选项 | 5min |
 | T3 | DF-05 | InvoiceFilters 添加 pending_ops/pending_sales 状态选项 | 10min |
 | T4 | DF-06 | CustomerInvoicesTab 状态映射添加多角色协作状态 | 10min |
 | T5 | DF-13 | 修正 get_customer_summary 属性访问路径 | 15min |
@@ -307,7 +264,6 @@
 | 任务编号 | 缺陷编号 | 任务描述 | 预计工时 |
 |---------|---------|---------|---------|
 | T6 | DF-03 | 修复 createCustomer API 签名添加 industry_type_id | 10min |
-| T7 | DF-04 | CustomerFormModal company_id 改为 a-input-number | 10min |
 | T8 | DF-07 | InvoiceFilters 添加重置按钮 | 15min |
 | T9 | DF-08 | EditCustomerDialog 规模等级添加 E 选项 | 5min |
 | T10 | DF-09 | 统一 is_real_estate 为三态 a-select | 20min |
