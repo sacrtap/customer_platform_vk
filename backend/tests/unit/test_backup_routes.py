@@ -674,7 +674,7 @@ class TestUploadBackupFile:
             patch_permissions({"system:database_backup"}),
             patch(
                 "app.routes.backup.BackupService.save_uploaded_dump",
-                return_value={"file_path": "uploaded_1.dump", "file_size_bytes": 8},
+                new=AsyncMock(return_value={"file_path": "uploaded_1.dump", "file_size_bytes": 8}),
             ),
             patch(
                 "app.routes.backup.BackupService.inspect_dump",
@@ -699,7 +699,9 @@ class TestUploadBackupFile:
             patch_permissions({"system:database_backup"}),
             patch(
                 "app.routes.backup.BackupService.save_uploaded_dump",
-                side_effect=ValueError("仅支持 .dump/.backup 格式的 PostgreSQL 备份文件"),
+                new=AsyncMock(
+                    side_effect=ValueError("仅支持 .dump/.backup 格式的 PostgreSQL 备份文件")
+                ),
             ),
         ):
             response = await upload_backup_file(mock_request)
@@ -717,7 +719,7 @@ class TestUploadBackupFile:
             patch_permissions({"system:database_backup"}),
             patch(
                 "app.routes.backup.BackupService.save_uploaded_dump",
-                return_value={"file_path": "uploaded_1.dump", "file_size_bytes": 8},
+                new=AsyncMock(return_value={"file_path": "uploaded_1.dump", "file_size_bytes": 8}),
             ),
             patch(
                 "app.routes.backup.BackupService.inspect_dump",

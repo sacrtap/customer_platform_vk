@@ -159,6 +159,24 @@ docker compose -f deploy/docker-compose.yml logs app | grep "CRM 运行期配置
 
 ---
 
+## 升级注意：备份文件卷迁移
+
+备份文件目录已从 `/app/uploads/backups`（`/uploads` 静态根内，可被匿名下载）迁移到
+`/app/data/backups`（独立命名卷 `app_backups`）。从旧版本升级时历史备份文件仍留在
+`app_uploads` 卷里，页面会显示记录但下载/恢复报「文件不存在」，需迁移一次：
+
+```bash
+docker run --rm \
+  -v customer_platform_vk_app_uploads:/from \
+  -v customer_platform_vk_app_backups:/to \
+  alpine sh -c 'cp -a /from/backups/. /to/ 2>/dev/null || true'
+```
+
+迁移并确认后删除旧位置，消除匿名可下载面：
+`docker run --rm -v customer_platform_vk_app_uploads:/from alpine rm -rf /from/backups`
+
+---
+
 ## 服务管理
 
 ### 本地 PostgreSQL

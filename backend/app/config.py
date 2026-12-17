@@ -77,7 +77,9 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     # 数据备份配置
-    backup_dir: str = "/app/uploads/backups"  # 备份文件目录（挂载于 app_uploads 命名卷）
+    # 备份文件目录（挂载于 app_backups 命名卷）。必须在 file_storage_path
+    # （/uploads 静态根、免鉴权可读）之外，否则整库 dump 可被匿名下载。
+    backup_dir: str = "/app/data/backups"
     backup_retention_days: int = 5  # 备份保留天数（超过即清理）
     backup_cleanup_interval_days: int = 5  # 清理任务执行间隔（天）
     backup_task_timeout_minutes: int = 30  # 备份/恢复任务卡死判定阈值（分钟），与同步任务一致

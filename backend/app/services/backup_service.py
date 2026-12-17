@@ -1,13 +1,15 @@
 """数据备份服务
 
 提供数据库备份（pg_dump -Fc）、备份有效性校验（pg_restore --list）、
-过期备份清理（清理前校验保留窗口内备份有效）、在线恢复（pg_restore --clean --if-exists）
+过期备份清理（清理前校验保留窗口内备份有效）、在线恢复（pg_restore 转 SQL +
+psql 单事务 DROP SCHEMA public CASCADE 后导入，失败整体回滚）
 与全流程任务留痕。
 
 路径安全：备份文件名固定为 backup_YYYYMMDD_HHMMSS.dump，落 settings.backup_dir；
 所有磁盘操作前解析绝对路径并校验位于 backup_dir 内（防路径穿越）。
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -34,6 +36,10 @@ _DUMP_MAGIC = b"PGDMP"
 # pg_restore --list 的表行：`123; 1259 456 TABLE public customers user`；
 # 排除 TABLE DATA 行（同前缀但不是表定义）
 _TABLE_ENTRY_RE = re.compile(r"^\d+; \d+ \d+ TABLE (?!DATA )")
+_TABLE_NAME_RE = re.compile(r"^\d+; \d+ \d+ TABLE (?!DATA )\S+ (\S+)")
+# 全库恢复会先 DROP SCHEMA public，导入无关/空归档等于清空业务库；
+# 核心表缺失一律拒绝，把不可逆风险拦在创建恢复记录之前
+_REQUIRED_DUMP_TABLES = frozenset({"users", "customers", "backup_records", "alembic_version"})
 _ERROR_MESSAGE_MAX = 2000
 # cleanup 记录 created_at 为 naive 墙钟（TimestampMixin: DateTime 无 tz），
 # cst_now() 为 aware → 剥离 tzinfo 后比较（asyncpg 同样不接受 aware 参数）
@@ -218,21 +224,8 @@ class BackupService:
         naive_now = completed_at.replace(tzinfo=None)
 
         async def _apply(db: AsyncSession) -> None:
-            # 恢复（含半途失败的重建）会把全库序列回滚到备份时点，并按 dump 内容
-            # 带回 pending/running 中间态；两者都必须在写留痕前收敛。合并为一个
-            # 事务提交，避免下方 FK 兜底 rollback 把它们一并回滚。
-            await db.execute(text(_SEQ_REPAIR_SQL))
-            await db.execute(
-                text(
-                    "UPDATE backup_records SET status = 'failed',"
-                    " error_message = '恢复操作重建数据库,该任务被中断',"
-                    " completed_at = :now"
-                    " WHERE status IN ('pending', 'running') AND id <> :own_id"
-                ),
-                {"now": completed_at, "own_id": snapshot["id"]},
-            )
-            await db.commit()
-
+            # 先写本条终态：序列修复/中间态收敛属于收尾动作，失败不能把主链路
+            # 卡在 pending（否则活动闸门会锁死所有备份入口直到租约超时）。
             # 内容条件确保只更新「自己这条」：恢复后同 id 可能已是 dump 内的
             # 其它任务行，无内容校验会把别人的记录改成 restore/failed。
             result = await db.execute(
@@ -263,6 +256,27 @@ class BackupService:
                     row["operator_id"] = None
                     await db.execute(insert(BackupRecord).values(**row))
             await db.commit()
+
+            if not success:
+                return
+
+            # 恢复（含半途失败的重建）会把全库序列回滚到备份时点，并按 dump 内容
+            # 带回 pending/running 中间态；两者都在终态写入后单独收敛，失败仅记日志。
+            try:
+                await db.execute(text(_SEQ_REPAIR_SQL))
+                await db.execute(
+                    text(
+                        "UPDATE backup_records SET status = 'failed',"
+                        " error_message = '恢复操作重建数据库,该任务被中断',"
+                        " completed_at = :now"
+                        " WHERE status IN ('pending', 'running') AND id <> :own_id"
+                    ),
+                    {"now": completed_at, "own_id": snapshot["id"]},
+                )
+                await db.commit()
+            except Exception as e:  # noqa: BLE001 -- 收尾失败不得影响终态留痕
+                await db.rollback()
+                logger.warning("恢复后的序列修复/中间态收敛失败（终态已写入）: %s", e)
 
         if self.session_factory is not None:
             async with self.session_factory() as fresh_db:
@@ -302,10 +316,27 @@ class BackupService:
             logger.error("执行备份失败: %s", e)
             return await self._finalize(record, success=False, error_message=str(e))
 
+    async def _communicate_with_timeout(
+        self, proc: asyncio.subprocess.Process, label: str
+    ) -> tuple[bool, bytes]:
+        """等待子进程并施加卡死判定阈值
+
+        超时必须 kill：仅把留痕记录收敛为 failed 并不会终止子进程，
+        旧 pg_restore 继续提交会把后续写入回滚成旧快照。
+        """
+        timeout = settings.backup_task_timeout_minutes * 60
+        try:
+            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            return True, stderr
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return False, (
+                f"{label} 超过 {settings.backup_task_timeout_minutes} 分钟未完成，已终止"
+            ).encode()
+
     async def _run_pg_dump(self, dest_path: Path) -> tuple[bool, str]:
         """pg_dump -Fc 整库备份；返回 (是否成功, 错误信息)"""
-        import asyncio
-
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         proc = await asyncio.create_subprocess_exec(
             "pg_dump",
@@ -317,8 +348,8 @@ class BackupService:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        _, stderr = await proc.communicate()
-        if proc.returncode == 0:
+        finished, stderr = await self._communicate_with_timeout(proc, "pg_dump")
+        if finished and proc.returncode == 0:
             return True, ""
         return False, (stderr or b"").decode("utf-8", errors="replace")
 
@@ -443,6 +474,18 @@ class BackupService:
                         path.unlink(missing_ok=True)
                         deleted_count += 1
 
+            # 恢复进程被 OOM/SIGKILL 打断时 finally 不执行，系统临时目录可能残留
+            # 整库明文 SQL（含用户表数据），同样按 mtime 超期回收
+            import tempfile
+
+            for path in Path(tempfile.gettempdir()).glob(".restore_*.sql"):
+                try:
+                    if path.stat().st_mtime < cutoff.timestamp():
+                        path.unlink(missing_ok=True)
+                        deleted_count += 1
+                except OSError:
+                    continue
+
             return await self._finalize(
                 record,
                 success=True,
@@ -480,8 +523,10 @@ class BackupService:
 
     # ---------- 本地上传恢复 ----------
 
-    def save_uploaded_dump(self, original_name: str | None, body: bytes) -> dict:
+    async def save_uploaded_dump(self, original_name: str | None, body: bytes) -> dict:
         """校验并落盘本地上传的备份文件（文件名由服务端生成，避免路径穿越）
+
+        落盘走线程池：最大 ~95MiB 的同步写入会阻塞 Sanic 事件循环的全部请求。
 
         Returns:
             {"file_path": 相对路径, "file_size_bytes": 字节数}
@@ -499,7 +544,7 @@ class BackupService:
         root = self._backup_root()
         root.mkdir(parents=True, exist_ok=True)
         name = f"{UPLOAD_FILE_PREFIX}{cst_now():%Y%m%d_%H%M%S_%f}.dump"
-        (root / name).write_bytes(body)
+        await asyncio.to_thread((root / name).write_bytes, body)
         return {"file_path": name, "file_size_bytes": len(body)}
 
     async def inspect_dump(self, file_path: str) -> dict:
@@ -525,6 +570,12 @@ class BackupService:
 
         lines = stdout.decode("utf-8", errors="replace").splitlines()
         table_count = sum(1 for line in lines if _TABLE_ENTRY_RE.match(line))
+        tables = {m.group(1) for line in lines if (m := _TABLE_NAME_RE.match(line)) is not None}
+        # 全库恢复先 DROP SCHEMA public：空归档/无关库会直接把业务库清空且不可逆，
+        # 必须在创建恢复记录前拦下
+        missing = _REQUIRED_DUMP_TABLES - tables
+        if missing:
+            raise ValueError("备份文件缺少本系统核心表，拒绝恢复: " + ", ".join(sorted(missing)))
         return {"table_count": table_count, "file_size_bytes": abs_path.stat().st_size}
 
     def resolve_uploaded_source(self, file_path: str | None) -> Path:
@@ -580,13 +631,13 @@ class BackupService:
         再由 psql --single-transaction 执行「DROP SCHEMA public CASCADE + CREATE
         SCHEMA public + 全部 SQL」，失败整体回滚，不留半恢复状态。
         --no-owner/--no-privileges：跨环境恢复不依赖 dump 源库角色与 ACL。
+        lock_timeout：恢复与在线读写的锁竞争不容许无限等待（应用连接池会跟着排队）。
+        中间 SQL 落系统临时目录：backup_dir 位于 /uploads 静态根内（免鉴权），
+        内含整库明文数据的临时文件不能出现在那里。
         """
-        import asyncio
         import tempfile
 
-        fd, sql_name = tempfile.mkstemp(
-            prefix=".restore_", suffix=".sql", dir=str(self._backup_root())
-        )
+        fd, sql_name = tempfile.mkstemp(prefix=".restore_", suffix=".sql")
         os.close(fd)
         sql_path = Path(sql_name)
         try:
@@ -601,8 +652,8 @@ class BackupService:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            _, dump_err = await dump_proc.communicate()
-            if dump_proc.returncode != 0:
+            finished, dump_err = await self._communicate_with_timeout(dump_proc, "pg_restore")
+            if not finished or dump_proc.returncode != 0:
                 return False, (dump_err or b"").decode("utf-8", errors="replace")
 
             apply_proc = await asyncio.create_subprocess_exec(
@@ -615,15 +666,16 @@ class BackupService:
                 "-d",
                 settings.database_url,
                 "-c",
-                "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
+                "SET lock_timeout='30s'; DROP SCHEMA IF EXISTS public CASCADE;"
+                " CREATE SCHEMA public;",
                 "-f",
                 str(sql_path),
                 env={**os.environ},
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            _, apply_err = await apply_proc.communicate()
-            if apply_proc.returncode == 0:
+            finished, apply_err = await self._communicate_with_timeout(apply_proc, "psql 恢复")
+            if finished and apply_proc.returncode == 0:
                 return True, ""
             return False, (apply_err or b"").decode("utf-8", errors="replace")
         finally:
@@ -684,6 +736,11 @@ class BackupService:
         """获取备份任务记录列表（分页）"""
         from sqlalchemy import desc as sa_desc
 
+        # 必须先收敛僵尸再取列表：has_active_task 会把超时记录就地改为 failed，
+        # 若在序列化之后才调用，同一响应会出现「list 仍 pending 但 active=false」，
+        # 前端据 active 停轮询后界面会卡在那条永不刷新的记录上。
+        active = await self.has_active_task()
+
         query = select(BackupRecord).options(selectinload(BackupRecord.operator))
         count_query = select(func.count(BackupRecord.id))
 
@@ -704,7 +761,7 @@ class BackupService:
             "list": [self._record_to_dict(rec) for rec in records],
             "pagination": {"total": total, "page": page, "page_size": page_size},
             # 全局闸门状态（含僵尸收敛副作用），前端据此禁用入口并决定是否轮询
-            "active": await self.has_active_task(),
+            "active": active,
         }
 
     async def get_record(self, record_id: int) -> BackupRecord:

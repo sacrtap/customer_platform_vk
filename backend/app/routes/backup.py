@@ -292,16 +292,18 @@ async def upload_backup_file(request: Request):
         db_session: AsyncSession = request.ctx.db_session
         service = BackupService(db=db_session)
         try:
-            saved = service.save_uploaded_dump(uploaded.name, uploaded.body)
+            saved = await service.save_uploaded_dump(uploaded.name, uploaded.body)
         except ValueError as e:
             return json({"code": 400, "message": str(e)}, status=400)
 
         try:
             info = await service.inspect_dump(saved["file_path"])
-        except ValueError as e:
-            # 校验失败的上传文件不保留，避免占用备份目录
+        except Exception as e:
+            # 校验失败/异常的上传文件不保留，避免占用备份目录
             service.delete_uploaded_dump(saved["file_path"])
-            return json({"code": 400, "message": str(e)}, status=400)
+            if isinstance(e, ValueError):
+                return json({"code": 400, "message": str(e)}, status=400)
+            raise
 
         return json(
             {"code": 0, "message": "备份文件校验通过", "data": {**saved, **info}},

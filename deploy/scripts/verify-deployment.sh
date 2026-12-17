@@ -154,6 +154,17 @@ check_database() {
             log_warn "数据库表数量异常 ($table_count 张表)"
             WARN_COUNT=$((WARN_COUNT + 1))
         fi
+
+        # 时区锁定校验：部署时区漂移会让所有 *_at 字段整体偏 8 小时
+        local db_tz
+        db_tz=$(psql -h localhost -U user -d customer_platform -tAc "SHOW timezone" 2>/dev/null | tr -d ' ') || true
+        if [ "$db_tz" = "Asia/Shanghai" ]; then
+            log_pass "数据库时区正确 ($db_tz)"
+            PASS_COUNT=$((PASS_COUNT + 1))
+        else
+            log_fail "数据库时区异常: ${db_tz:-未知}（期望 Asia/Shanghai）"
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+        fi
     else
         log_warn "未安装 psql，跳过数据库检查"
         WARN_COUNT=$((WARN_COUNT + 1))

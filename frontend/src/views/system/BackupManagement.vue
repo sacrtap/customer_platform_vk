@@ -364,6 +364,10 @@ const savingSchedule = ref(false)
 const activeTask = ref(false)
 
 // 本地上传恢复
+// 与后端 backup_upload_max_mb 一致；超过时在浏览器侧直接拦截，避免整包上传后
+// 才被网关/框架 413（用户只能看到「请求失败」）
+const UPLOAD_MAX_MB = 95
+const UPLOAD_SUFFIXES = ['.dump', '.backup']
 const uploadFileList = ref<FileItem[]>([])
 const uploading = ref(false)
 const uploadInfo = ref<UploadInspectResult | null>(null)
@@ -601,6 +605,19 @@ const handleUploadInspect = async () => {
   const file = selectedUploadFile.value
   if (!file) {
     Message.warning('请先选择本地备份文件')
+    return
+  }
+  if (!(file instanceof File)) {
+    Message.warning('无法读取所选文件，请重新选择')
+    return
+  }
+  const lowerName = file.name.toLowerCase()
+  if (!UPLOAD_SUFFIXES.some((suffix) => lowerName.endsWith(suffix))) {
+    Message.error('仅支持 .dump / .backup 格式的 PostgreSQL 备份文件')
+    return
+  }
+  if (file.size > UPLOAD_MAX_MB * 1024 * 1024) {
+    Message.error(`文件大小超过 ${UPLOAD_MAX_MB}MB 上限`)
     return
   }
   const formData = new FormData()
