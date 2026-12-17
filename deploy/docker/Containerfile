@@ -56,8 +56,10 @@ COPY alembic.ini .
 COPY scripts/ ./scripts/
 COPY templates/ ./templates/
 
-# 创建 uploads 目录
-RUN mkdir -p /app/uploads && chmod 755 /app/uploads
+# 创建 uploads 与备份目录：app_backups 命名卷首次挂载会继承此目录属主，
+# 否则以 root 属主生成、非 root 的 appuser 无法写备份
+RUN mkdir -p /app/uploads /app/data/backups && \
+    chmod 755 /app/uploads /app/data/backups
 
 # 创建非 root 用户
 RUN useradd --create-home --shell /bin/bash appuser && \

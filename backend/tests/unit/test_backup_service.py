@@ -456,9 +456,12 @@ class TestExecuteRestore:
         proc.wait = AsyncMock()
 
         with patch.object(settings, "backup_task_timeout_minutes", 0):
-            finished, message = await backup_service._communicate_with_timeout(proc, "psql 恢复")
+            finished, stdout, message = await backup_service._communicate_with_timeout(
+                proc, "psql 恢复"
+            )
 
         assert finished is False
+        assert stdout == b""
         assert "已终止" in message.decode()
         proc.kill.assert_called_once()
         proc.wait.assert_awaited()
@@ -1004,6 +1007,41 @@ class TestUploadedDump:
         ):
             with pytest.raises(ValueError, match="校验失败"):
                 await backup_service.inspect_dump("uploaded_y.dump")
+
+    async def test_inspect_dump_times_out_and_rejects(self, backup_service, tmp_path):
+        """畸形归档让 pg_restore 卡死 → 请求内超时拒绝并 kill，不无限挂起"""
+        dump = tmp_path / "uploaded_slow.dump"
+        dump.write_bytes(self.MAGIC)
+        proc = MagicMock()
+        proc.returncode = 0
+        proc.communicate = AsyncMock(side_effect=asyncio.TimeoutError)
+        proc.kill = MagicMock()
+        proc.wait = AsyncMock()
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=proc)),
+        ):
+            with pytest.raises(ValueError, match="校验失败"):
+                await backup_service.inspect_dump("uploaded_slow.dump")
+
+        proc.kill.assert_called_once()
+
+    async def test_inspect_dump_ignores_non_public_schema_tables(self, backup_service, tmp_path):
+        """同名核心表位于其他 schema → 视为缺失（恢复只重建 public）"""
+        dump = tmp_path / "uploaded_schema.dump"
+        dump.write_bytes(self.MAGIC)
+        stdout = (
+            b"215; 1259 16391 TABLE other customers user\n216; 1259 16400 TABLE other users user\n"
+        )
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch(
+                "asyncio.create_subprocess_exec",
+                new=AsyncMock(return_value=self.make_proc_full(0, stdout=stdout)),
+            ),
+        ):
+            with pytest.raises(ValueError, match="核心表"):
+                await backup_service.inspect_dump("uploaded_schema.dump")
 
     async def test_inspect_dump_missing_file(self, backup_service, tmp_path):
         with patch.object(BackupService, "_backup_root", return_value=tmp_path):

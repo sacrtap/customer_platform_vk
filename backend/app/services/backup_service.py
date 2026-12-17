@@ -33,10 +33,12 @@ BACKUP_FILE_SUFFIX = ".dump"
 UPLOAD_FILE_PREFIX = "uploaded_"
 _UPLOAD_SUFFIXES = (".dump", ".backup")
 _DUMP_MAGIC = b"PGDMP"
+# 上传文件的 pg_restore --list 校验在请求路径内同步等待，畸形归档不能把请求挂死
+UPLOAD_INSPECT_TIMEOUT_SECONDS = 300
 # pg_restore --list 的表行：`123; 1259 456 TABLE public customers user`；
-# 排除 TABLE DATA 行（同前缀但不是表定义）
+# 排除 TABLE DATA 行；恢复只重建 public schema，其他 schema 的同名表不算数
 _TABLE_ENTRY_RE = re.compile(r"^\d+; \d+ \d+ TABLE (?!DATA )")
-_TABLE_NAME_RE = re.compile(r"^\d+; \d+ \d+ TABLE (?!DATA )\S+ (\S+)")
+_TABLE_NAME_RE = re.compile(r"^\d+; \d+ \d+ TABLE public (\S+)")
 # 全库恢复会先 DROP SCHEMA public，导入无关/空归档等于清空业务库；
 # 核心表缺失一律拒绝，把不可逆风险拦在创建恢复记录之前
 _REQUIRED_DUMP_TABLES = frozenset({"users", "customers", "backup_records", "alembic_version"})
@@ -317,23 +319,29 @@ class BackupService:
             return await self._finalize(record, success=False, error_message=str(e))
 
     async def _communicate_with_timeout(
-        self, proc: asyncio.subprocess.Process, label: str
-    ) -> tuple[bool, bytes]:
+        self,
+        proc: asyncio.subprocess.Process,
+        label: str,
+        timeout_seconds: float | None = None,
+    ) -> tuple[bool, bytes, bytes]:
         """等待子进程并施加卡死判定阈值
 
         超时必须 kill：仅把留痕记录收敛为 failed 并不会终止子进程，
         旧 pg_restore 继续提交会把后续写入回滚成旧快照。
+        返回 (是否正常结束, stdout, stderr)；超时返回 (False, b"", 提示)。
         """
-        timeout = settings.backup_task_timeout_minutes * 60
+        timeout = (
+            timeout_seconds
+            if timeout_seconds is not None
+            else settings.backup_task_timeout_minutes * 60
+        )
         try:
-            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-            return True, stderr
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            return True, stdout, stderr
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
-            return False, (
-                f"{label} 超过 {settings.backup_task_timeout_minutes} 分钟未完成，已终止"
-            ).encode()
+            return False, b"", (f"{label} 超过 {timeout:.0f} 秒未完成，已终止").encode()
 
     async def _run_pg_dump(self, dest_path: Path) -> tuple[bool, str]:
         """pg_dump -Fc 整库备份；返回 (是否成功, 错误信息)"""
@@ -348,7 +356,7 @@ class BackupService:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        finished, stderr = await self._communicate_with_timeout(proc, "pg_dump")
+        finished, _, stderr = await self._communicate_with_timeout(proc, "pg_dump")
         if finished and proc.returncode == 0:
             return True, ""
         return False, (stderr or b"").decode("utf-8", errors="replace")
@@ -549,8 +557,6 @@ class BackupService:
 
     async def inspect_dump(self, file_path: str) -> dict:
         """用 pg_restore --list 校验备份文件可读，并统计包含的数据表数量"""
-        import asyncio
-
         abs_path = self._abs_path(file_path)
         if not abs_path.is_file():
             raise ValueError("备份文件不存在")
@@ -563,11 +569,13 @@ class BackupService:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await proc.communicate()
-        if proc.returncode != 0:
+        # 归档来自用户上传：畸形/超大文件可能让 pg_restore 卡死，请求内等待必须有上限
+        finished, stdout, stderr = await self._communicate_with_timeout(
+            proc, "pg_restore --list", timeout_seconds=UPLOAD_INSPECT_TIMEOUT_SECONDS
+        )
+        if not finished or proc.returncode != 0:
             detail = (stderr or b"").decode("utf-8", errors="replace").strip()
             raise ValueError(f"pg_restore --list 校验失败: {detail[:200] or proc.returncode}")
-
         lines = stdout.decode("utf-8", errors="replace").splitlines()
         table_count = sum(1 for line in lines if _TABLE_ENTRY_RE.match(line))
         tables = {m.group(1) for line in lines if (m := _TABLE_NAME_RE.match(line)) is not None}
@@ -652,7 +660,7 @@ class BackupService:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            finished, dump_err = await self._communicate_with_timeout(dump_proc, "pg_restore")
+            finished, _, dump_err = await self._communicate_with_timeout(dump_proc, "pg_restore")
             if not finished or dump_proc.returncode != 0:
                 return False, (dump_err or b"").decode("utf-8", errors="replace")
 
@@ -674,7 +682,7 @@ class BackupService:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            finished, apply_err = await self._communicate_with_timeout(apply_proc, "psql 恢复")
+            finished, _, apply_err = await self._communicate_with_timeout(apply_proc, "psql 恢复")
             if finished and apply_proc.returncode == 0:
                 return True, ""
             return False, (apply_err or b"").decode("utf-8", errors="replace")
