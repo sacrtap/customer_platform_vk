@@ -54,11 +54,8 @@ export function useCustomerList() {
   const managers = ref<Array<Record<string, unknown>>>([])
   const tagsLoading = ref(false)
   const customerTags = ref<Array<Record<string, unknown>>>([])
-  const industryTypes = ref<IndustryType[]>([
-    { id: 1, name: '房产经纪', sort_order: 1 },
-    { id: 2, name: '房产ERP', sort_order: 2 },
-    { id: 3, name: '房产平台', sort_order: 3 },
-  ])
+  // 行业字典由后端加载，不预置硬编码值（id 与后端自增不一致）
+  const industryTypes = ref<IndustryType[]>([])
 
   // ERP 系统字典
   const erpSystems = ref<ErpSystem[]>([])

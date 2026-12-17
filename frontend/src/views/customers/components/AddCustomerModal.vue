@@ -238,13 +238,18 @@ interface CreateForm {
   settlement_account_id: number | undefined
 }
 
+// 行业类型默认按名称匹配字典，字典 id 由后端自增，不能硬编码
+const DEFAULT_INDUSTRY_NAME = '房产经纪'
+const defaultIndustryTypeId = () =>
+  props.industryTypes.find((it) => it.name === DEFAULT_INDUSTRY_NAME)?.id
+
 const createDefaultForm = (): CreateForm => ({
   company_id: undefined,
   name: '',
   email: '',
-  // 业务默认值（2026-10-16）：正式账号/预付费/是房产客户/月结；行业类型不设默认
+  // 业务默认值（2026-10-16）：正式账号/预付费/是房产客户/月结；行业类型默认房产经纪
   account_type: '正式账号',
-  industry_type_id: undefined,
+  industry_type_id: defaultIndustryTypeId(),
   settlement_type: 'prepaid',
   is_real_estate: true,
   settlement_cycle: 'monthly',
@@ -291,7 +296,20 @@ watch(
   (val) => {
     if (val) {
       Object.assign(form, createDefaultForm())
+      // resetFields 会回填表单项首次挂载时的快照，行业默认值需在其后显式设置
       formRef.value?.resetFields()
+      form.industry_type_id = defaultIndustryTypeId()
+    }
+  }
+)
+
+// 行业字典异步加载完成后，若当前值不在选项中则回填默认行业
+watch(
+  () => props.industryTypes,
+  (types) => {
+    if (!props.visible) return
+    if (!types.some((it) => it.id === form.industry_type_id)) {
+      form.industry_type_id = defaultIndustryTypeId()
     }
   }
 )
