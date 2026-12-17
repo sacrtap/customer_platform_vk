@@ -32,6 +32,13 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-customer_platform}
       POSTGRES_USER: ${DB_USER:-user}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-password}
+      # 容器/运维会话时区锁定 CST：应用连接已由 server_settings 锁定，
+      # 这里保证 psql 手工会话与 PG 日志时间同样为 CST。
+      TZ: Asia/Shanghai
+      PGTZ: Asia/Shanghai
+    # 以命令行参数覆盖 postgresql.conf 的 timezone：数据目录已初始化时
+    # 仅改 TZ 环境变量不会生效，-c 每次启动都强制。
+    command: ["postgres", "-c", "timezone=Asia/Shanghai", "-c", "log_timezone=Asia/Shanghai"]
     volumes:
       # PostgreSQL 18+ 要求挂载到 /var/lib/postgresql 而非 /var/lib/postgresql/data
       # 这样数据会存储在 /var/lib/postgresql/data/18/main 子目录中
