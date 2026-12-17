@@ -81,8 +81,9 @@ class Settings(BaseSettings):
     backup_retention_days: int = 5  # 备份保留天数（超过即清理）
     backup_cleanup_interval_days: int = 5  # 清理任务执行间隔（天）
     backup_task_timeout_minutes: int = 30  # 备份/恢复任务卡死判定阈值（分钟），与同步任务一致
-    # 本地上传备份文件大小上限（MB）：与 Sanic 默认 REQUEST_MAX_SIZE（100MB）对齐
-    backup_upload_max_mb: int = 100
+    # 本地上传备份文件大小上限（MiB）：须低于 Sanic 默认 REQUEST_MAX_SIZE=100_000_000 字节
+    # （十进制 100MB ≈ 95.4MiB），否则超限请求先被框架 413 拦截，服务层友好提示不可达
+    backup_upload_max_mb: int = 95
 
     # 外部 MySQL 配置（用于订单同步）
     external_mysql_url: str = ""
