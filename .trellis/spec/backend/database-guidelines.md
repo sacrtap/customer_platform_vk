@@ -848,9 +848,32 @@ await self._write_final_state(snapshot, success=ok, error_message=err if not ok 
 
 async def _write_final_state(self, snapshot, *, success, error_message):
     async def _apply(db):
-        result = await db.execute(update(BackupRecord).where(BackupRecord.id == snapshot["id"]).values(**values))
-        if (result.rowcount or 0) == 0:    # 留痕行已被删 → 按快照重插，保持 id 连续
-            await db.execute(insert(BackupRecord).values(**snapshot, **values, ...))
+        # 恢复会把全库序列回滚到备份时点，并把 dump 里的 pending/running 中间态带回来；
+        # 失败的中途重建同样如此 → 成功/失败都先修复序列 + 收敛中间态
+        await db.execute(text(_SEQ_REPAIR_SQL))
+        await db.execute(
+            text(
+                "UPDATE backup_records SET status='failed',"
+                " error_message='恢复操作重建数据库,该任务被中断', completed_at=:now"
+                " WHERE status IN ('pending','running') AND id <> :own_id"
+            ),
+            {"now": completed_at, "own_id": snapshot["id"]},
+        )
+        await db.commit()
+        result = await db.execute(
+            update(BackupRecord)
+            .where(
+                BackupRecord.id == snapshot["id"],
+                # 恢复后同 id 可能已是 dump 内的**其它**任务行，必须校验内容
+                BackupRecord.task_type == snapshot["task_type"],
+                BackupRecord.file_path == snapshot.get("file_path"),
+            )
+            .values(**values)
+        )
+        if (result.rowcount or 0) == 0:   # 留痕行已被删 → 按快照重插，id 交给序列
+            row = {**snapshot, **values, "created_at": naive_now, "updated_at": naive_now}
+            row.pop("id", None)
+            await db.execute(insert(BackupRecord).values(**row))
         await db.commit()
     if self.session_factory is not None:
         async with self.session_factory() as fresh_db:
@@ -859,16 +882,54 @@ async def _write_final_state(self, snapshot, *, success, error_message):
         await _apply(self.db)              # 仅测试兜底
 ```
 
+**重插为什么不能带快照 id**：恢复前序列可能**小于** dump 内 max(id)（例：恢复前序列 21、
+dump 内含 id=55）→ 显式 id 重插必然主键冲突，异常打断终态写入，留痕整条消失。
+交给序列分配（前置 `_SEQ_REPAIR_SQL` 已把序列修到 dump 的 max(id)）才稳。
+代价是恢复后该记录 id 会变（57 → 56），前端不按 id 轮询，无影响。
+
 **Tests Required**：`tests/unit/test_backup_service.py::TestExecuteRestore`
 - `test_restore_success` — 断言短会话收到 1 条 `update` 且 `commit`
 - `test_restore_reinserts_record_when_table_dropped` — `rowcount=0` 时断言短会话收到 1 条 `insert`，
-  且 `insert_stmt.compile().params["id"] == 20`、`params["status"] == "success"`
+  且 `"id" not in params`、`params["status"] == "success"`
+- `test_restore_reinsert_falls_back_when_operator_fk_violates` — FK 违反后置空 `operator_id` 重试，
+  断言两次 insert 都 `"id" not in params`
+- `test_restore_failure_writes_error_message` — 失败路径也断言第 2 条 `execute` 是收敛 UPDATE，
+  且 `create_subprocess_exec` 的 argv 含 `--no-owner --no-privileges --single-transaction`
 - 断言必须打在**短会话的 `execute.call_args_list`** 上（`__visit_name__` 筛 insert/update），
   不能断言 `record.status` —— 终态已不在原 ORM 对象上体现
 
 > **Warning**: `pg_dump` 捕获的是 dump 执行时刻的库快照。备份任务若「先 `_mark_running` 再 `pg_dump`」，
 > dump 里该留痕行恒为 `running`、`completed_at IS NULL`。恢复后列表显示「执行中」是**快照语义的固有正确行为**，
 > 不是 bug —— 排查此类现象时先 `pg_restore --data-only --table=backup_records` 核对 dump 内容再下结论。
+
+### 全库恢复：不要用 pg_restore --clean
+
+[来源: Bug fix 2026-12-17 — 恢复报 `role "postgres" does not exist`；随后报 `cannot drop constraint customers_pkey ... depends on it`]
+
+| 现象 | 真实原因 |
+|---|---|
+| `could not execute query: ERROR: role "postgres" does not exist` | dump 由 `postgres` 角色生成；未加 `--no-owner/--no-privileges`，`ALTER ... OWNER TO` 失败 |
+| `cannot drop constraint customers_pkey ... because other objects depend on it`（DETAIL：`daily_usage_customer_id_fkey ... depends on index`） | `--clean` 按 dump TOC 顺序发 DROP：FK 约束条目排在 PK 之后，删 PK 时 FK 仍引用它。**任何含 FK 依赖的库都会踩**，与 `--single-transaction` 无关 |
+| 任务报失败，但库数据已被旧快照整体替换 | `--clean` 的 DROP/重建已提交（非单事务），失败点在 OWNER/ACL 或约束顺序 → **半恢复不可逆** |
+| 页面只显示「任务启动超过 30 分钟无终态，判定为卡死」 | 失败分支未收敛 dump 带回的 `running` 行；活动闸门 30 分钟后用租约文案覆盖了真实错误 |
+
+**规则**：全库恢复 = schema 级联清理 + 导入，两段必须在**同一事务**：
+
+```bash
+pg_restore --no-owner --no-privileges -f restore.sql <dump>   # 只转 SQL，不带 --clean
+psql -X -q -v ON_ERROR_STOP=1 --single-transaction -d <url> \
+  -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;" \
+  -f restore.sql
+```
+
+- `DROP SCHEMA ... CASCADE` 无视对象依赖顺序，一次清空；`--single-transaction` 覆盖 `-c` 与 `-f`
+  的全部命令，失败整体回滚（已实测：`-f` 报错时 `-c` 建的临时表被回滚）。
+- `--no-owner/--no-privileges`：去掉对 dump 源库角色与 ACL 的依赖；本地角色恢复其他环境导出的 dump 才可行。
+- 中间 SQL 文件用 `tempfile.mkstemp(dir=backup_dir)` 生成（`.restore_*.sql`），`finally` 删除；
+  体积约为 dump 的 3–4 倍（13MB → 76MB），需预留磁盘。
+- 恢复**失败**与成功一样要执行序列修复 + 中间态收敛，并把 psql/pg_restore 的 stderr 写进
+  `error_message`——否则用户看到的永远是误导性的「卡死」文案。
+- 预判：`pg_restore --list <dump> | grep -c OWNER` 有 OWNER/ACL 条目就必须 `--no-owner/--no-privileges`。
 
 ---
 

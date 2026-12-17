@@ -10,6 +10,7 @@
 
 import logging
 import os
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -27,6 +28,12 @@ logger = logging.getLogger(__name__)
 BACKUP_TASK_NAME = "daily_backup"
 BACKUP_FILE_PREFIX = "backup_"
 BACKUP_FILE_SUFFIX = ".dump"
+UPLOAD_FILE_PREFIX = "uploaded_"
+_UPLOAD_SUFFIXES = (".dump", ".backup")
+_DUMP_MAGIC = b"PGDMP"
+# pg_restore --list 的表行：`123; 1259 456 TABLE public customers user`；
+# 排除 TABLE DATA 行（同前缀但不是表定义）
+_TABLE_ENTRY_RE = re.compile(r"^\d+; \d+ \d+ TABLE (?!DATA )")
 _ERROR_MESSAGE_MAX = 2000
 # cleanup 记录 created_at 为 naive 墙钟（TimestampMixin: DateTime 无 tz），
 # cst_now() 为 aware → 剥离 tzinfo 后比较（asyncpg 同样不接受 aware 参数）
@@ -108,7 +115,7 @@ class BackupService:
         """创建 pending 任务记录
 
         Args:
-            task_type: daily_backup/manual_backup/cleanup/restore
+            task_type: daily_backup/manual_backup/cleanup/restore/local_restore
             operator_id: 操作人ID；定时任务为 None
             file_path: 备份相对路径（restore 传源备份路径）
             backup_date: 备份业务日期；backup 类缺省取 cst_today()，restore 由调用方传源日期
@@ -211,57 +218,50 @@ class BackupService:
         naive_now = completed_at.replace(tzinfo=None)
 
         async def _apply(db: AsyncSession) -> None:
-            if success:
-                # 序列修复独立事务提交，避免下方 FK 兜底 rollback 把它一并回滚
-                await db.execute(text(_SEQ_REPAIR_SQL))
-                # 恢复把留痕表带回备份时点，其中必然残留「备份任务自身」
-                # pending/running 的中间态行；不收敛的话活动闸门会把页面
-                # 锁到 30 分钟租约到期，恢复后想立刻补一次备份都做不到。
-                await db.execute(
-                    text(
-                        "UPDATE backup_records SET status = 'failed',"
-                        " error_message = '恢复操作重建数据库,该任务被中断',"
-                        " completed_at = :now"
-                        " WHERE status IN ('pending', 'running') AND id <> :own_id"
-                    ),
-                    {"now": completed_at, "own_id": snapshot["id"]},
-                )
-                await db.commit()
+            # 恢复（含半途失败的重建）会把全库序列回滚到备份时点，并按 dump 内容
+            # 带回 pending/running 中间态；两者都必须在写留痕前收敛。合并为一个
+            # 事务提交，避免下方 FK 兜底 rollback 把它们一并回滚。
+            await db.execute(text(_SEQ_REPAIR_SQL))
+            await db.execute(
+                text(
+                    "UPDATE backup_records SET status = 'failed',"
+                    " error_message = '恢复操作重建数据库,该任务被中断',"
+                    " completed_at = :now"
+                    " WHERE status IN ('pending', 'running') AND id <> :own_id"
+                ),
+                {"now": completed_at, "own_id": snapshot["id"]},
+            )
+            await db.commit()
+
+            # 内容条件确保只更新「自己这条」：恢复后同 id 可能已是 dump 内的
+            # 其它任务行，无内容校验会把别人的记录改成 restore/failed。
             result = await db.execute(
-                update(BackupRecord).where(BackupRecord.id == snapshot["id"]).values(**values)
+                update(BackupRecord)
+                .where(
+                    BackupRecord.id == snapshot["id"],
+                    BackupRecord.task_type == snapshot["task_type"],
+                    BackupRecord.file_path == snapshot.get("file_path"),
+                )
+                .values(**values)
             )
             if (result.rowcount or 0) == 0:  # pyright: ignore[reportAttributeAccessIssue]
-                # 留痕行已被恢复操作删除 → 按快照重插，保持 id 与留痕连续性
+                # 留痕行已随恢复重建消失：按快照重插。显式 id 可能与 dump 内既有
+                # 记录重叠（恢复前序列小于 dump 内 max id），改由序列分配 id。
+                row = {
+                    **snapshot,
+                    **values,
+                    "created_at": naive_now,
+                    "updated_at": naive_now,
+                }
+                row.pop("id", None)
                 try:
-                    await db.execute(
-                        insert(BackupRecord).values(
-                            **snapshot,
-                            **values,
-                            created_at=naive_now,
-                            updated_at=naive_now,
-                        )
-                    )
+                    await db.execute(insert(BackupRecord).values(**row))
                 except IntegrityError:
                     # 恢复到的旧备份 users 表可能不含当前操作人 → operator_id 外键违反；
                     # 置空操作人重插，保住恢复结果留痕
                     await db.rollback()
-                    await db.execute(
-                        insert(BackupRecord).values(
-                            **{**snapshot, "operator_id": None},
-                            **values,
-                            created_at=naive_now,
-                            updated_at=naive_now,
-                        )
-                    )
-                # 重插用的是快照里的显式 id，而序列刚被 setval 到恢复时点的
-                # max(id)（不含该行）→ 不推进的话下一次 nextval 必然主键冲突。
-                await db.execute(
-                    text(
-                        "SELECT setval(pg_get_serial_sequence('backup_records', 'id'),"
-                        " GREATEST((SELECT COALESCE(MAX(id), 0) FROM backup_records), 1),"
-                        " true)"
-                    )
-                )
+                    row["operator_id"] = None
+                    await db.execute(insert(BackupRecord).values(**row))
             await db.commit()
 
         if self.session_factory is not None:
@@ -435,6 +435,14 @@ class BackupService:
                 abs_path.unlink(missing_ok=True)
                 deleted_count += 1
 
+            # 本地上传的 dump 是一次性恢复素材（无备份记录可依），按 mtime 超期回收
+            root = self._backup_root()
+            if root.is_dir():
+                for path in root.glob(f"{UPLOAD_FILE_PREFIX}*{BACKUP_FILE_SUFFIX}"):
+                    if path.stat().st_mtime < cutoff.timestamp():
+                        path.unlink(missing_ok=True)
+                        deleted_count += 1
+
             return await self._finalize(
                 record,
                 success=True,
@@ -470,6 +478,71 @@ class BackupService:
             raise ValueError("源备份不可恢复")
         return abs_path
 
+    # ---------- 本地上传恢复 ----------
+
+    def save_uploaded_dump(self, original_name: str | None, body: bytes) -> dict:
+        """校验并落盘本地上传的备份文件（文件名由服务端生成，避免路径穿越）
+
+        Returns:
+            {"file_path": 相对路径, "file_size_bytes": 字节数}
+        """
+        if not body:
+            raise ValueError("上传文件为空")
+        if not (original_name or "").lower().endswith(_UPLOAD_SUFFIXES):
+            raise ValueError("仅支持 .dump/.backup 格式的 PostgreSQL 备份文件")
+        limit = settings.backup_upload_max_mb * 1024 * 1024
+        if len(body) > limit:
+            raise ValueError(f"文件大小超过 {settings.backup_upload_max_mb}MB 上限")
+        if not body.startswith(_DUMP_MAGIC):
+            raise ValueError("不是 PostgreSQL custom 格式备份（pg_dump -Fc）")
+
+        root = self._backup_root()
+        root.mkdir(parents=True, exist_ok=True)
+        name = f"{UPLOAD_FILE_PREFIX}{cst_now():%Y%m%d_%H%M%S_%f}.dump"
+        (root / name).write_bytes(body)
+        return {"file_path": name, "file_size_bytes": len(body)}
+
+    async def inspect_dump(self, file_path: str) -> dict:
+        """用 pg_restore --list 校验备份文件可读，并统计包含的数据表数量"""
+        import asyncio
+
+        abs_path = self._abs_path(file_path)
+        if not abs_path.is_file():
+            raise ValueError("备份文件不存在")
+
+        proc = await asyncio.create_subprocess_exec(
+            "pg_restore",
+            "--list",
+            str(abs_path),
+            env={**os.environ},
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await proc.communicate()
+        if proc.returncode != 0:
+            detail = (stderr or b"").decode("utf-8", errors="replace").strip()
+            raise ValueError(f"pg_restore --list 校验失败: {detail[:200] or proc.returncode}")
+
+        lines = stdout.decode("utf-8", errors="replace").splitlines()
+        table_count = sum(1 for line in lines if _TABLE_ENTRY_RE.match(line))
+        return {"table_count": table_count, "file_size_bytes": abs_path.stat().st_size}
+
+    def resolve_uploaded_source(self, file_path: str | None) -> Path:
+        """上传文件必须是本页上传（uploaded_ 前缀）、位于 backup_dir 内且存在"""
+        if not file_path or not file_path.startswith(UPLOAD_FILE_PREFIX):
+            raise ValueError("仅支持恢复本页面上传的备份文件")
+        abs_path = self._abs_path(file_path)
+        if not abs_path.is_file():
+            raise ValueError("备份文件不存在")
+        return abs_path
+
+    def delete_uploaded_dump(self, file_path: str) -> None:
+        """删除上传文件（校验失败时清理，避免占用备份目录）"""
+        try:
+            self._abs_path(file_path).unlink(missing_ok=True)
+        except ValueError:
+            pass
+
     async def execute_restore(self, restore_record_id: int, abs_path: Path) -> BackupRecord:
         """对已创建的 restore 留痕记录执行 pg_restore --clean --if-exists
 
@@ -499,27 +572,62 @@ class BackupService:
         return record
 
     async def _run_pg_restore(self, file_path: Path) -> tuple[bool, str]:
-        """pg_restore --clean --if-exists 在线恢复；返回 (是否成功, 错误信息)
+        """全库恢复：DROP SCHEMA + 导入在**同一事务**内执行；返回 (是否成功, 错误信息)
 
-        --clean 的 DROP 阶段 stderr 会输出 notice，仅以 returncode 判定成败。
+        pg_restore --clean 按 dump TOC 顺序发 DROP，遇到 FK 依赖 PK 时必然失败
+        （cannot drop constraint customers_pkey ... daily_usage_customer_id_fkey
+        depends on it），因此清理阶段改为整 schema 级联删除：先把 dump 转成纯 SQL，
+        再由 psql --single-transaction 执行「DROP SCHEMA public CASCADE + CREATE
+        SCHEMA public + 全部 SQL」，失败整体回滚，不留半恢复状态。
+        --no-owner/--no-privileges：跨环境恢复不依赖 dump 源库角色与 ACL。
         """
         import asyncio
+        import tempfile
 
-        proc = await asyncio.create_subprocess_exec(
-            "pg_restore",
-            "--clean",
-            "--if-exists",
-            "-d",
-            settings.database_url,
-            str(file_path),
-            env={**os.environ},
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        fd, sql_name = tempfile.mkstemp(
+            prefix=".restore_", suffix=".sql", dir=str(self._backup_root())
         )
-        _, stderr = await proc.communicate()
-        if proc.returncode == 0:
-            return True, ""
-        return False, (stderr or b"").decode("utf-8", errors="replace")
+        os.close(fd)
+        sql_path = Path(sql_name)
+        try:
+            dump_proc = await asyncio.create_subprocess_exec(
+                "pg_restore",
+                "--no-owner",
+                "--no-privileges",
+                "-f",
+                str(sql_path),
+                str(file_path),
+                env={**os.environ},
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, dump_err = await dump_proc.communicate()
+            if dump_proc.returncode != 0:
+                return False, (dump_err or b"").decode("utf-8", errors="replace")
+
+            apply_proc = await asyncio.create_subprocess_exec(
+                "psql",
+                "-X",
+                "-q",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "--single-transaction",
+                "-d",
+                settings.database_url,
+                "-c",
+                "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
+                "-f",
+                str(sql_path),
+                env={**os.environ},
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, apply_err = await apply_proc.communicate()
+            if apply_proc.returncode == 0:
+                return True, ""
+            return False, (apply_err or b"").decode("utf-8", errors="replace")
+        finally:
+            sql_path.unlink(missing_ok=True)
 
     # ---------- 查询 ----------
 

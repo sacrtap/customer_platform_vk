@@ -1,11 +1,13 @@
 """BackupService 单元测试（mock pg_dump/pg_restore 子进程）"""
 
+import os
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy.exc import IntegrityError
 
+from app.config import settings
 from app.models.backup import BackupRecord
 from app.services.backup_service import BackupService
 
@@ -242,6 +244,42 @@ class TestExecuteCleanup:
         result.scalars.return_value.all.return_value = records
         return result
 
+    async def test_cleanup_reclaims_stale_uploaded_dumps(
+        self, backup_service, mock_db_session, tmp_path
+    ):
+        """上传的 dump 无备份记录可依：按 mtime 超期回收，新鲜文件保留"""
+        stale_upload = tmp_path / "uploaded_20261001_000000_000000.dump"
+        stale_upload.write_bytes(b"old")
+        old_ts = (datetime.now() - timedelta(days=10)).timestamp()
+        os.utime(stale_upload, (old_ts, old_ts))
+        fresh_upload = tmp_path / "uploaded_20261217_000000_000000.dump"
+        fresh_upload.write_bytes(b"new")
+
+        mock_db_session.execute = AsyncMock(return_value=self._mock_execute_returning([]))
+
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch.object(
+                BackupService,
+                "validate_recent_backups",
+                new=AsyncMock(
+                    return_value={
+                        "passed": True,
+                        "total": 1,
+                        "valid": 1,
+                        "invalid_records": [],
+                        "missing": [],
+                    }
+                ),
+            ),
+        ):
+            result = await backup_service.execute_cleanup()
+
+        assert result.status == "success"
+        assert result.deleted_count == 1
+        assert not stale_upload.exists()
+        assert fresh_upload.exists()
+
     async def test_cleanup_deletes_stale_files_when_validation_passes(
         self, backup_service, mock_db_session, tmp_path
     ):
@@ -383,7 +421,11 @@ class TestExecuteRestore:
         short_session = make_short_session(rowcount=1)
         service = BackupService(db=mock_db_session, session_factory=make_factory(short_session))
 
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=make_proc(0))):
+        exec_mock = AsyncMock(return_value=make_proc(0))
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch("asyncio.create_subprocess_exec", new=exec_mock),
+        ):
             await service.execute_restore(20, source_file)
 
         # 终态由短会话按 id 更新（留痕表可能已被恢复操作重建）
@@ -393,6 +435,15 @@ class TestExecuteRestore:
         short_session.commit.assert_awaited()
         # 源备份文件不被恢复操作修改/删除
         assert source_file.exists()
+        # 两段式：pg_restore 只转 SQL（不再 --clean），psql 单事务 DROP SCHEMA + 导入
+        assert exec_mock.await_count == 2
+        dump_argv, apply_argv = (call[0] for call in exec_mock.call_args_list)
+        assert {"--no-owner", "--no-privileges"} <= set(dump_argv)
+        assert "--clean" not in dump_argv
+        assert "--single-transaction" in apply_argv
+        assert any("DROP SCHEMA IF EXISTS public CASCADE" in arg for arg in apply_argv)
+        # 中间 SQL 文件不残留
+        assert list(tmp_path.glob(".restore_*.sql")) == []
 
     async def test_restore_failure_writes_error_message(self, mock_db_session, tmp_path):
         """pg_restore 非0 → 终态写入 failed + error_message"""
@@ -406,9 +457,10 @@ class TestExecuteRestore:
         short_session = make_short_session(rowcount=1)
         service = BackupService(db=mock_db_session, session_factory=make_factory(short_session))
 
-        with patch(
-            "asyncio.create_subprocess_exec",
-            new=AsyncMock(return_value=make_proc(1, stderr=b"pg_restore: fatal")),
+        exec_mock = AsyncMock(return_value=make_proc(1, stderr=b"pg_restore: fatal"))
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch("asyncio.create_subprocess_exec", new=exec_mock),
         ):
             await service.execute_restore(20, source_file)
 
@@ -417,6 +469,17 @@ class TestExecuteRestore:
         params = update_stmt.compile().params
         assert params["status"] == "failed"
         assert "fatal" in params["error_message"]
+        # 失败也可能已执行 DROP SCHEMA：dump 带回的中间态同样必须收敛，
+        # 否则活动闸门在 30 分钟后用「卡死」文案掩盖真实错误
+        cleanup_stmt = short_session.execute.call_args_list[1][0][0]
+        assert "UPDATE backup_records" in str(cleanup_stmt)
+        # dump 转 SQL 失败即终止，不再调用 psql；不依赖 dump 源库角色
+        assert exec_mock.await_count == 1
+        argv = exec_mock.call_args[0]
+        assert {"--no-owner", "--no-privileges"} <= set(argv)
+        assert "--clean" not in argv
+        # 中间 SQL 文件已清理
+        assert list(tmp_path.glob(".restore_*.sql")) == []
 
     async def test_restore_reinserts_record_when_table_dropped(self, mock_db_session, tmp_path):
         """留痕表被 pg_restore --clean 重建导致 UPDATE 0 行时，重新 INSERT 终态行
@@ -435,19 +498,21 @@ class TestExecuteRestore:
         short_session = make_short_session(rowcount=0)
         service = BackupService(db=mock_db_session, session_factory=make_factory(short_session))
 
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=make_proc(0))):
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=make_proc(0))),
+        ):
             await service.execute_restore(20, source_file)
 
-        # UPDATE 未命中 → 按快照 INSERT 同 id 终态行
+        # UPDATE 未命中 → 按快照重插终态行
         insert_calls = stmt_calls(short_session, "insert")
         assert len(insert_calls) == 1
         insert_stmt = insert_calls[0][0][0]
         assert insert_stmt.table.name == "backup_records"
-        assert insert_stmt.compile().params["id"] == 20
-        assert insert_stmt.compile().params["status"] == "success"
-        # 显式重插 id 后必须推进序列，否则下一次 nextval 撞主键
-        last_stmt = short_session.execute.call_args_list[-1][0][0]
-        assert "pg_get_serial_sequence('backup_records'" in str(last_stmt)
+        params = insert_stmt.compile().params
+        # id 由序列分配：恢复前序列可能小于 dump 内 max id，显式 id 会主键冲突
+        assert "id" not in params
+        assert params["status"] == "success"
         short_session.commit.assert_awaited()
 
     async def test_restore_repairs_sequences(self, mock_db_session, tmp_path):
@@ -462,7 +527,10 @@ class TestExecuteRestore:
         short_session = make_short_session(rowcount=1)
         service = BackupService(db=mock_db_session, session_factory=make_factory(short_session))
 
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=make_proc(0))):
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=make_proc(0))),
+        ):
             await service.execute_restore(20, source_file)
 
         first_stmt = short_session.execute.call_args_list[0][0][0]
@@ -494,15 +562,17 @@ class TestExecuteRestore:
             side_effect=[
                 MagicMock(),  # 序列修复 DO 块
                 MagicMock(),  # 收敛恢复时点残留的 pending/running 行
-                update_result,  # UPDATE 未命中
+                update_result,  # 内容条件 UPDATE 未命中（记录已随恢复重建消失）
                 IntegrityError("stmt", {}, Exception("fk")),  # 首次 INSERT 外键违反
                 MagicMock(),  # 置空 operator_id 重插
-                MagicMock(),  # 重插后推进 backup_records 序列
             ]
         )
         service = BackupService(db=mock_db_session, session_factory=make_factory(short_session))
 
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=make_proc(0))):
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=make_proc(0))),
+        ):
             await service.execute_restore(20, source_file)
 
         short_session.rollback.assert_awaited()
@@ -511,7 +581,7 @@ class TestExecuteRestore:
         assert insert_calls[0][0][0].compile().params["operator_id"] == 99
         retried = insert_calls[1][0][0].compile().params
         assert retried["operator_id"] is None
-        assert retried["id"] == 20
+        assert "id" not in retried
         assert retried["status"] == "success"
 
     @pytest.mark.parametrize(
@@ -787,3 +857,107 @@ class TestRecordToDict:
         data = BackupService._record_to_dict(record)
 
         assert data["created_at"] == "2026-10-20 19:40:36"
+
+
+class TestUploadedDump:
+    """本地上传 dump:落盘校验、pg_restore --list 检查、恢复前路径校验"""
+
+    MAGIC = b"PGDMP\x01\x0e"
+
+    @staticmethod
+    def make_proc_full(returncode: int, stdout: bytes = b"", stderr: bytes = b""):
+        proc = MagicMock()
+        proc.returncode = returncode
+        proc.communicate = AsyncMock(return_value=(stdout, stderr))
+        return proc
+
+    def test_save_uploaded_dump_writes_server_named_file(self, backup_service, tmp_path):
+        """上传文件名由服务端生成(uploaded_ 前缀),不采用客户端原名"""
+        with patch.object(BackupService, "_backup_root", return_value=tmp_path):
+            saved = backup_service.save_uploaded_dump("local.dump", self.MAGIC + b"x" * 32)
+
+        assert saved["file_path"].startswith("uploaded_")
+        assert saved["file_path"].endswith(".dump")
+        assert saved["file_size_bytes"] == len(self.MAGIC) + 32
+        assert (tmp_path / saved["file_path"]).is_file()
+
+    def test_save_rejects_empty_body(self, backup_service):
+        with pytest.raises(ValueError, match="为空"):
+            backup_service.save_uploaded_dump("local.dump", b"")
+
+    def test_save_rejects_non_dump_suffix(self, backup_service, tmp_path):
+        with patch.object(BackupService, "_backup_root", return_value=tmp_path):
+            with pytest.raises(ValueError, match="仅支持"):
+                backup_service.save_uploaded_dump("local.sql", self.MAGIC + b"x")
+
+    def test_save_rejects_wrong_magic(self, backup_service, tmp_path):
+        with patch.object(BackupService, "_backup_root", return_value=tmp_path):
+            with pytest.raises(ValueError, match="custom 格式"):
+                backup_service.save_uploaded_dump("local.dump", b"SQL text")
+
+    def test_save_rejects_oversized_body(self, backup_service, tmp_path):
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch.object(settings, "backup_upload_max_mb", 0),
+        ):
+            with pytest.raises(ValueError, match="上限"):
+                backup_service.save_uploaded_dump("local.dump", self.MAGIC + b"x")
+
+    async def test_inspect_dump_counts_tables_only(self, backup_service, tmp_path):
+        """只统计 TABLE 定义行,TABLE DATA 行不计入"""
+        dump = tmp_path / "uploaded_x.dump"
+        dump.write_bytes(self.MAGIC)
+        stdout = (
+            b"; archive header\n"
+            b"215; 1259 16391 TABLE public customers user\n"
+            b"3347; 0 16391 TABLE DATA public customers user\n"
+            b"216; 1259 16400 TABLE public invoices user\n"
+        )
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch(
+                "asyncio.create_subprocess_exec",
+                new=AsyncMock(return_value=self.make_proc_full(0, stdout=stdout)),
+            ),
+        ):
+            info = await backup_service.inspect_dump("uploaded_x.dump")
+
+        assert info["table_count"] == 2
+        assert info["file_size_bytes"] == len(self.MAGIC)
+
+    async def test_inspect_dump_rejects_broken_archive(self, backup_service, tmp_path):
+        dump = tmp_path / "uploaded_y.dump"
+        dump.write_bytes(self.MAGIC)
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch(
+                "asyncio.create_subprocess_exec",
+                new=AsyncMock(return_value=self.make_proc_full(1, stderr=b"bad archive")),
+            ),
+        ):
+            with pytest.raises(ValueError, match="校验失败"):
+                await backup_service.inspect_dump("uploaded_y.dump")
+
+    async def test_inspect_dump_missing_file(self, backup_service, tmp_path):
+        with patch.object(BackupService, "_backup_root", return_value=tmp_path):
+            with pytest.raises(ValueError, match="不存在"):
+                await backup_service.inspect_dump("uploaded_missing.dump")
+
+    def test_resolve_uploaded_source_rejects_foreign_file(self, backup_service, tmp_path):
+        """只允许恢复本页上传(uploaded_ 前缀)的文件"""
+        with patch.object(BackupService, "_backup_root", return_value=tmp_path):
+            with pytest.raises(ValueError, match="本页面上传"):
+                backup_service.resolve_uploaded_source("backup_20261020_020000.dump")
+
+    def test_resolve_uploaded_source_returns_path(self, backup_service, tmp_path):
+        dump = tmp_path / "uploaded_ok.dump"
+        dump.write_bytes(self.MAGIC)
+        with patch.object(BackupService, "_backup_root", return_value=tmp_path):
+            assert backup_service.resolve_uploaded_source("uploaded_ok.dump") == dump.resolve()
+
+    def test_delete_uploaded_dump_removes_file(self, backup_service, tmp_path):
+        dump = tmp_path / "uploaded_del.dump"
+        dump.write_bytes(self.MAGIC)
+        with patch.object(BackupService, "_backup_root", return_value=tmp_path):
+            backup_service.delete_uploaded_dump("uploaded_del.dump")
+        assert not dump.exists()

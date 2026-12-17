@@ -62,6 +62,59 @@
       </a-button>
     </a-card>
 
+    <!-- 本地文件恢复 -->
+    <a-card :bordered="false" style="margin-bottom: 24px">
+      <template #title>
+        <div class="card-header">
+          <span>立即恢复（本地备份文件）</span>
+        </div>
+      </template>
+      <a-alert type="warning" style="margin-bottom: 16px">
+        上传从本系统下载的 .dump
+        备份文件，检查通过后可覆盖当前数据库恢复。适用于服务异常时的手工恢复。
+      </a-alert>
+      <a-space direction="vertical" :size="12" style="width: 100%">
+        <a-upload
+          v-model:file-list="uploadFileList"
+          :auto-upload="false"
+          :limit="1"
+          accept=".dump,.backup"
+          :disabled="!canManage || activeTask"
+          @change="handleUploadChange"
+        >
+          <template #upload-button>
+            <a-button :disabled="!canManage || activeTask">选择本地备份文件</a-button>
+          </template>
+        </a-upload>
+        <a-space>
+          <a-button
+            type="primary"
+            :loading="uploading"
+            :disabled="!canManage || activeTask || !selectedUploadFile"
+            @click="handleUploadInspect"
+          >
+            上传并检查
+          </a-button>
+          <a-button
+            status="danger"
+            :disabled="!canManage || activeTask || !uploadInfo"
+            @click="handleUploadRestore"
+          >
+            开始恢复
+          </a-button>
+        </a-space>
+        <a-descriptions v-if="uploadInfo" :column="3" size="small" bordered>
+          <a-descriptions-item label="文件">{{ uploadInfo.file_path }}</a-descriptions-item>
+          <a-descriptions-item label="大小">
+            {{ formatFileSize(uploadInfo.file_size_bytes) }}
+          </a-descriptions-item>
+          <a-descriptions-item label="包含数据表">
+            {{ uploadInfo.table_count }} 张
+          </a-descriptions-item>
+        </a-descriptions>
+      </a-space>
+    </a-card>
+
     <!-- 任务记录 -->
     <a-card :bordered="false">
       <template #title>
@@ -82,6 +135,7 @@
           <a-option value="manual_backup">手动备份</a-option>
           <a-option value="cleanup">过期清理</a-option>
           <a-option value="restore">恢复</a-option>
+          <a-option value="local_restore">本地恢复</a-option>
         </a-select>
         <a-button @click="fetchRecords">刷新</a-button>
       </div>
@@ -162,6 +216,7 @@ import { computed, h, onMounted, onUnmounted, reactive, ref } from 'vue'
 import PageHeader from '@/components/PageHeader.vue'
 import DataTable, { type DataTableColumn } from '@/components/DataTable.vue'
 import { Message, Modal, Input as AInput } from '@arco-design/web-vue'
+import type { FileItem } from '@arco-design/web-vue'
 import service from '@/api'
 import { handleError } from '@/utils/errorHandler'
 import { useUserStore } from '@/stores/user'
@@ -199,6 +254,12 @@ interface RecordsData {
   active: boolean
 }
 
+interface UploadInspectResult {
+  file_path: string
+  file_size_bytes: number
+  table_count: number
+}
+
 const userStore = useUserStore()
 const canManage = computed(() => userStore.hasPermission('system:database_backup'))
 
@@ -207,6 +268,7 @@ const TASK_TYPE_LABELS = {
   manual_backup: '手动备份',
   cleanup: '过期清理',
   restore: '恢复',
+  local_restore: '本地恢复',
 } as const
 
 const STATUS_COLORS: Record<string, string> = {
@@ -300,6 +362,12 @@ const loading = ref(false)
 const performing = ref(false)
 const savingSchedule = ref(false)
 const activeTask = ref(false)
+
+// 本地上传恢复
+const uploadFileList = ref<FileItem[]>([])
+const uploading = ref(false)
+const uploadInfo = ref<UploadInspectResult | null>(null)
+const selectedUploadFile = computed(() => uploadFileList.value[0]?.file ?? null)
 
 const schedule = ref<BackupSchedule>({
   task_name: 'daily_backup',
@@ -509,6 +577,92 @@ const handleRestoreConfirm = (record: BackupRecord) => {
         )) as unknown as ApiResponse<BackupRecord>
         if (res.code === 0) {
           Message.success('恢复任务已创建')
+          await fetchRecords()
+          startPolling()
+          return true
+        }
+        Message.error(res.message || '创建恢复任务失败')
+        return false
+      } catch (error) {
+        handleError(error, '创建恢复任务失败')
+        return false
+      }
+    },
+  })
+}
+
+// ---------- 本地上传恢复 ----------
+
+const handleUploadChange = () => {
+  uploadInfo.value = null
+}
+
+const handleUploadInspect = async () => {
+  const file = selectedUploadFile.value
+  if (!file) {
+    Message.warning('请先选择本地备份文件')
+    return
+  }
+  const formData = new FormData()
+  formData.append('file', file)
+  uploading.value = true
+  try {
+    const res = (await service.post<UploadInspectResult>('/system/backup/upload', formData, {
+      timeout: 300000,
+    })) as unknown as ApiResponse<UploadInspectResult>
+    if (res.code === 0 && res.data) {
+      uploadInfo.value = res.data
+      Message.success('备份文件校验通过，可以开始恢复')
+    } else {
+      Message.error(res.message || '上传校验失败')
+    }
+  } catch (error) {
+    handleError(error, '上传备份文件失败')
+  } finally {
+    uploading.value = false
+  }
+}
+
+const handleUploadRestore = () => {
+  const info = uploadInfo.value
+  if (!info) return
+  let confirmText = ''
+  Modal.confirm({
+    title: '确认用本地文件恢复',
+    content: () =>
+      h('div', [
+        h('p', { style: 'margin: 0 0 8px' }, '此操作将用所选备份文件覆盖整个数据库，且不可撤销。'),
+        h(
+          'p',
+          { style: 'margin: 0 0 8px' },
+          `文件：${info.file_path}（包含 ${info.table_count} 张表）`
+        ),
+        h('p', { style: 'margin: 0 0 8px' }, '请输入「确认恢复」以继续：'),
+        h(AInput, {
+          placeholder: '确认恢复',
+          allowClear: true,
+          onInput: (val: string) => {
+            confirmText = val
+          },
+        }),
+      ]),
+    okText: '确认恢复',
+    cancelText: '取消',
+    okButtonProps: { status: 'danger' },
+    onBeforeOk: async () => {
+      if (confirmText.trim() !== '确认恢复') {
+        Message.error('请输入「确认恢复」')
+        return false
+      }
+      try {
+        const res = (await service.post<BackupRecord>('/system/backup/restore-upload', {
+          file_path: info.file_path,
+          confirm: '确认恢复',
+        })) as unknown as ApiResponse<BackupRecord>
+        if (res.code === 0) {
+          Message.success('恢复任务已创建')
+          uploadInfo.value = null
+          uploadFileList.value = []
           await fetchRecords()
           startPolling()
           return true

@@ -48,7 +48,7 @@ class BackupRecord(Base, TimestampMixin):
     task_type: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
-        comment="任务类型: daily_backup/manual_backup/cleanup/restore",
+        comment="任务类型: daily_backup/manual_backup/cleanup/restore/local_restore",
     )
     status: Mapped[str] = mapped_column(
         String(20),
