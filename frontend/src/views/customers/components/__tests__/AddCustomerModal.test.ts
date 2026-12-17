@@ -77,4 +77,28 @@ describe('AddCustomerModal — 行业类型默认值', () => {
     await nextTick()
     expect((wrapper.vm as unknown as CreateFormVM).form.industry_type_id).toBe(2)
   })
+
+  it('字典中没有“房产经纪”时保持未选择', async () => {
+    const wrapper = await mountModal([{ id: 1, name: '项目', sort_order: 1 }])
+    await wrapper.setProps({ visible: true })
+    await nextTick()
+
+    expect((wrapper.vm as unknown as CreateFormVM).form.industry_type_id).toBeUndefined()
+  })
+
+  it('用户清空行业后字典刷新不覆盖用户输入', async () => {
+    const wrapper = await mountModal([{ id: 2, name: '房产经纪', sort_order: 2 }])
+    await wrapper.setProps({ visible: true })
+    await nextTick()
+    ;(wrapper.vm as unknown as CreateFormVM).form.industry_type_id = undefined
+    await wrapper.setProps({
+      industryTypes: [
+        { id: 2, name: '房产经纪', sort_order: 2 },
+        { id: 3, name: '房产平台', sort_order: 3 },
+      ],
+    })
+    await nextTick()
+
+    expect((wrapper.vm as unknown as CreateFormVM).form.industry_type_id).toBeUndefined()
+  })
 })

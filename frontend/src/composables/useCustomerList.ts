@@ -243,7 +243,8 @@ export function useCustomerList() {
       const res = await getIndustryTypes()
       industryTypes.value = res.data?.data || res.data || []
     } catch (error) {
-      console.error('Failed to load industry types:', error)
+      // 移除硬编码兜底后，失败必须提示，否则行业下拉静默为空
+      handleError(error, '加载行业类型字典失败')
     }
   }
 

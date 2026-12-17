@@ -7,7 +7,7 @@
     :mask-closable="false"
     @ok="handleConfirm"
     @cancel="handleCancel"
-    @close="reset"
+    @close="resetForm"
   >
     <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
       <a-row :gutter="16">
@@ -243,6 +243,9 @@ const DEFAULT_INDUSTRY_NAME = '房产经纪'
 const defaultIndustryTypeId = () =>
   props.industryTypes.find((it) => it.name === DEFAULT_INDUSTRY_NAME)?.id
 
+// 默认值是否已落地：落地后用户清空/改选，字典刷新不得覆盖用户输入
+let industryDefaultApplied = false
+
 const createDefaultForm = (): CreateForm => ({
   company_id: undefined,
   name: '',
@@ -290,27 +293,33 @@ const rules: Record<string, FieldRule[]> = {
   ],
 }
 
+const resetForm = () => {
+  Object.assign(form, createDefaultForm())
+  // resetFields 会回填表单项首次挂载时的快照，行业默认值需在其后显式设置
+  formRef.value?.resetFields()
+  form.industry_type_id = defaultIndustryTypeId()
+  industryDefaultApplied = form.industry_type_id !== undefined
+}
+
 // 弹框打开时重置表单
 watch(
   () => props.visible,
   (val) => {
-    if (val) {
-      Object.assign(form, createDefaultForm())
-      // resetFields 会回填表单项首次挂载时的快照，行业默认值需在其后显式设置
-      formRef.value?.resetFields()
-      form.industry_type_id = defaultIndustryTypeId()
-    }
+    if (val) resetForm()
   }
 )
 
-// 行业字典异步加载完成后，若当前值不在选项中则回填默认行业
+// 行业字典异步加载完成后补上默认值；默认值已落地或用户已有有效选择时不覆盖
 watch(
   () => props.industryTypes,
   (types) => {
-    if (!props.visible) return
-    if (!types.some((it) => it.id === form.industry_type_id)) {
-      form.industry_type_id = defaultIndustryTypeId()
+    if (!props.visible || industryDefaultApplied) return
+    if (types.some((it) => it.id === form.industry_type_id)) {
+      industryDefaultApplied = true
+      return
     }
+    form.industry_type_id = defaultIndustryTypeId()
+    industryDefaultApplied = form.industry_type_id !== undefined
   }
 )
 
@@ -353,10 +362,5 @@ const handleConfirm = async () => {
 
 const handleCancel = () => {
   localVisible.value = false
-}
-
-const reset = () => {
-  Object.assign(form, createDefaultForm())
-  formRef.value?.resetFields()
 }
 </script>
