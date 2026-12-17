@@ -126,8 +126,11 @@ async def update_backup_schedule(request: Request):
 async def list_backup_records(request: Request):
     """获取备份任务记录列表（分页）"""
     try:
-        page = int(request.args.get("page", 1))
-        page_size = int(request.args.get("page_size", 20))
+        try:
+            page = max(1, int(request.args.get("page", 1)))
+            page_size = min(max(1, int(request.args.get("page_size", 20))), 100)
+        except (ValueError, TypeError):
+            return json({"code": 400, "message": "page 和 page_size 必须为整数"}, status=400)
         task_type = request.args.get("task_type")
 
         service = BackupService(db=request.ctx.db_session)

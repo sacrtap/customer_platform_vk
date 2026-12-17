@@ -55,7 +55,7 @@
         v-if="canManage"
         type="primary"
         :loading="performing"
-        :disabled="hasPendingTask()"
+        :disabled="activeTask"
         @click="handlePerformConfirm"
       >
         立即备份
@@ -141,7 +141,7 @@
           <a-space v-if="isRestorable(record)">
             <a-button type="text" size="small" @click="handleDownload(record)">下载</a-button>
             <a-button
-              v-if="!hasPendingTask()"
+              :disabled="activeTask"
               type="text"
               size="small"
               status="danger"
@@ -196,6 +196,7 @@ interface BackupRecord {
 interface RecordsData {
   list: BackupRecord[]
   pagination: { total: number; page: number; page_size: number }
+  active: boolean
 }
 
 const userStore = useUserStore()
@@ -298,6 +299,7 @@ const columns: DataTableColumn[] = [
 const loading = ref(false)
 const performing = ref(false)
 const savingSchedule = ref(false)
+const activeTask = ref(false)
 
 const schedule = ref<BackupSchedule>({
   task_name: 'daily_backup',
@@ -369,6 +371,7 @@ const fetchRecords = async () => {
     if (res.code === 0 && res.data) {
       records.value = res.data.list
       total.value = res.data.pagination.total
+      activeTask.value = res.data.active
     }
   } catch (error) {
     handleError(error, '获取任务记录失败')
@@ -377,31 +380,12 @@ const fetchRecords = async () => {
   }
 }
 
-// 活动任务闸门契约见 .trellis/spec/backend/quality-guidelines.md「活动任务闸门与互斥锁」：
-// 与后端 BackupService.has_active_task / settings.backup_task_timeout_minutes 对齐，
-// pending/running 启动超过该分钟数视为僵尸任务（服务中断后终态丢失，留痕永久滞留），
-// 不阻塞「立即备份」/「恢复」，由后端检测到时顺手标记 failed。
-// 阈值单源在后端 settings，修改该配置时必须同提交修改本常量。
-const ACTIVE_TASK_TIMEOUT_MINUTES = 30
-
-const hasPendingTask = () => {
-  const deadline = Date.now() - ACTIVE_TASK_TIMEOUT_MINUTES * 60 * 1000
-  return records.value.some(
-    (r) =>
-      (r.status === 'pending' || r.status === 'running') &&
-      r.started_at !== null &&
-      new Date(r.started_at).getTime() > deadline
-  )
-}
-
 const startPolling = () => {
   if (pollTimer !== undefined) return
   pollTimer = window.setInterval(() => {
-    if (hasPendingTask()) {
-      void fetchRecords()
-    } else {
-      stopPolling()
-    }
+    void fetchRecords().then(() => {
+      if (!activeTask.value) stopPolling()
+    })
   }, POLL_INTERVAL)
 }
 
@@ -480,7 +464,7 @@ const handleDownload = async (record: BackupRecord) => {
     const url = window.URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `backup_${record.backup_date || record.id}.dump`
+    link.download = record.file_path || `backup_${record.backup_date || record.id}.dump`
     link.click()
     window.URL.revokeObjectURL(url)
   } catch (error) {
@@ -559,7 +543,9 @@ const handleFilterChange = () => {
 
 onMounted(() => {
   void fetchSchedule()
-  void fetchRecords()
+  void fetchRecords().then(() => {
+    if (activeTask.value) startPolling()
+  })
 })
 
 onUnmounted(() => {

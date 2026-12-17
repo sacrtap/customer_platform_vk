@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from app.models.backup import BackupRecord
 from app.services.backup_service import BackupService
@@ -221,6 +222,16 @@ class TestValidateRecentBackups:
         assert result["invalid_records"][0]["reason"] == "路径非法"
         exec_mock.assert_not_called()
 
+    async def test_empty_window_fails(self, backup_service, mock_db_session, tmp_path):
+        """保留窗口内 0 条成功备份 → passed=False（备份连续失败时不得清理旧备份）"""
+        mock_db_session.execute = AsyncMock(return_value=self._mock_execute_returning([]))
+
+        with patch.object(BackupService, "_backup_root", return_value=tmp_path):
+            result = await backup_service.validate_recent_backups(days=5)
+
+        assert result["passed"] is False
+        assert result["total"] == 0
+
 
 class TestExecuteCleanup:
     """execute_cleanup：校验通过才删除超期文件"""
@@ -251,8 +262,8 @@ class TestExecuteCleanup:
                 new=AsyncMock(
                     return_value={
                         "passed": True,
-                        "total": 0,
-                        "valid": 0,
+                        "total": 1,
+                        "valid": 1,
                         "invalid_records": [],
                         "missing": [],
                     }
@@ -308,6 +319,41 @@ class TestExecuteCleanup:
         assert result.deleted_count == 0
         assert stale_file.exists()
         assert "校验未通过" in result.error_message
+
+    async def test_cleanup_refuses_when_no_recent_backups(
+        self, backup_service, mock_db_session, tmp_path
+    ):
+        """窗口内无成功备份（total=0）→ 拒绝清理，超期文件保留"""
+        stale_file = tmp_path / "stale.dump"
+        stale_file.write_bytes(b"old")
+
+        mock_db_session.execute = AsyncMock(
+            return_value=self._mock_execute_returning([make_record(id=1, file_path="stale.dump")])
+        )
+
+        with (
+            patch.object(BackupService, "_backup_root", return_value=tmp_path),
+            patch.object(
+                BackupService,
+                "validate_recent_backups",
+                new=AsyncMock(
+                    return_value={
+                        "passed": False,
+                        "total": 0,
+                        "valid": 0,
+                        "invalid_records": [],
+                        "missing": [],
+                    }
+                ),
+            ),
+        ):
+            result = await backup_service.execute_cleanup()
+
+        assert result.status == "failed"
+        assert result.deleted_count == 0
+        assert result.retention_check_passed is False
+        assert stale_file.exists()
+        assert "无成功备份" in result.error_message
 
 
 class TestExecuteRestore:
@@ -399,7 +445,74 @@ class TestExecuteRestore:
         assert insert_stmt.table.name == "backup_records"
         assert insert_stmt.compile().params["id"] == 20
         assert insert_stmt.compile().params["status"] == "success"
+        # 显式重插 id 后必须推进序列，否则下一次 nextval 撞主键
+        last_stmt = short_session.execute.call_args_list[-1][0][0]
+        assert "pg_get_serial_sequence('backup_records'" in str(last_stmt)
         short_session.commit.assert_awaited()
+
+    async def test_restore_repairs_sequences(self, mock_db_session, tmp_path):
+        """恢复成功后先重置全库序列（setval DO 块），再写终态"""
+        source_file = tmp_path / "src.dump"
+        source_file.write_bytes(b"data")
+        restore_record = make_record(
+            id=20, task_type="restore", operator_id=1, file_path="src.dump"
+        )
+        mock_db_session.get = AsyncMock(return_value=restore_record)
+
+        short_session = make_short_session(rowcount=1)
+        service = BackupService(db=mock_db_session, session_factory=make_factory(short_session))
+
+        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=make_proc(0))):
+            await service.execute_restore(20, source_file)
+
+        first_stmt = short_session.execute.call_args_list[0][0][0]
+        assert getattr(first_stmt, "__visit_name__", "") == "textclause"
+        assert "setval" in str(first_stmt)
+        # 恢复后残留的 pending/running 中间态必须收敛，否则活动闸门锁定 30 分钟
+        cleanup_stmt = short_session.execute.call_args_list[1][0][0]
+        assert "UPDATE backup_records" in str(cleanup_stmt)
+        # 序列修复与终态写入分两次提交
+        assert short_session.commit.await_count >= 2
+
+    async def test_restore_reinsert_falls_back_when_operator_fk_violates(
+        self, mock_db_session, tmp_path
+    ):
+        """旧备份 users 表不含当前操作人 → FK 违反时置空 operator_id 重插"""
+        source_file = tmp_path / "src.dump"
+        source_file.write_bytes(b"data")
+        restore_record = make_record(
+            id=20, task_type="restore", operator_id=99, file_path="src.dump"
+        )
+        mock_db_session.get = AsyncMock(return_value=restore_record)
+
+        update_result = MagicMock()
+        update_result.rowcount = 0
+        short_session = MagicMock()
+        short_session.commit = AsyncMock()
+        short_session.rollback = AsyncMock()
+        short_session.execute = AsyncMock(
+            side_effect=[
+                MagicMock(),  # 序列修复 DO 块
+                MagicMock(),  # 收敛恢复时点残留的 pending/running 行
+                update_result,  # UPDATE 未命中
+                IntegrityError("stmt", {}, Exception("fk")),  # 首次 INSERT 外键违反
+                MagicMock(),  # 置空 operator_id 重插
+                MagicMock(),  # 重插后推进 backup_records 序列
+            ]
+        )
+        service = BackupService(db=mock_db_session, session_factory=make_factory(short_session))
+
+        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=make_proc(0))):
+            await service.execute_restore(20, source_file)
+
+        short_session.rollback.assert_awaited()
+        insert_calls = stmt_calls(short_session, "insert")
+        assert len(insert_calls) == 2
+        assert insert_calls[0][0][0].compile().params["operator_id"] == 99
+        retried = insert_calls[1][0][0].compile().params
+        assert retried["operator_id"] is None
+        assert retried["id"] == 20
+        assert retried["status"] == "success"
 
     @pytest.mark.parametrize(
         "overrides",
@@ -474,7 +587,8 @@ class TestListRecords:
         data_result.scalars.return_value.all.return_value = records
         mock_db_session.execute = AsyncMock(side_effect=[count_result, data_result])
 
-        result = await backup_service.list_records(page=1, page_size=20)
+        with patch.object(BackupService, "has_active_task", new=AsyncMock(return_value=False)):
+            result = await backup_service.list_records(page=1, page_size=20)
 
         assert result["pagination"] == {"total": 2, "page": 1, "page_size": 20}
         assert len(result["list"]) == 2
@@ -493,7 +607,8 @@ class TestListRecords:
         data_result.scalars.return_value.all.return_value = []
         mock_db_session.execute = AsyncMock(side_effect=[count_result, data_result])
 
-        await backup_service.list_records(page=1, page_size=20, task_type="cleanup")
+        with patch.object(BackupService, "has_active_task", new=AsyncMock(return_value=False)):
+            await backup_service.list_records(page=1, page_size=20, task_type="cleanup")
 
         count_stmt = mock_db_session.execute.call_args_list[0][0][0]
         sql = str(count_stmt.compile(dialect=postgresql.dialect()))
@@ -512,9 +627,23 @@ class TestListRecords:
         data_result.scalars.return_value.all.return_value = [record]
         mock_db_session.execute = AsyncMock(side_effect=[count_result, data_result])
 
-        result = await backup_service.list_records(page=1, page_size=20)
+        with patch.object(BackupService, "has_active_task", new=AsyncMock(return_value=False)):
+            result = await backup_service.list_records(page=1, page_size=20)
 
         assert result["list"][0]["operator_name"] == "张三"
+
+    async def test_list_includes_active_flag(self, backup_service, mock_db_session):
+        """列表带出全局活跃闸门状态（前端据此禁用入口并决定轮询）"""
+        count_result = MagicMock()
+        count_result.scalar.return_value = 0
+        data_result = MagicMock()
+        data_result.scalars.return_value.all.return_value = []
+        mock_db_session.execute = AsyncMock(side_effect=[count_result, data_result])
+
+        with patch.object(BackupService, "has_active_task", new=AsyncMock(return_value=True)):
+            result = await backup_service.list_records(page=1, page_size=20)
+
+        assert result["active"] is True
 
 
 class TestHasActiveTask:
@@ -601,6 +730,21 @@ class TestHasActiveTask:
         assert stale.status == "failed"
         mock_db_session.commit.assert_awaited_once()
 
+    async def test_exactly_threshold_still_active(self, backup_service, mock_db_session):
+        """恰好等于 30 分钟阈值 → 仍视为活跃（spec 强制边界语义：>= 为活跃）"""
+        record = make_record(
+            id=6,
+            status="running",
+            started_at=self.FROZEN_NOW - timedelta(minutes=30),
+        )
+        self._stub_records(mock_db_session, [record])
+
+        with patch("app.services.backup_service.cst_now", return_value=self.FROZEN_NOW):
+            assert await backup_service.has_active_task() is True
+
+        assert record.status == "running"
+        mock_db_session.commit.assert_not_awaited()
+
 
 class TestRecordToDict:
     """_record_to_dict：操作人姓名序列化"""
@@ -634,3 +778,12 @@ class TestRecordToDict:
         data = BackupService._record_to_dict(record)
 
         assert data["operator_name"] is None
+
+    def test_created_at_uses_naive_wall_clock(self):
+        """created_at 为 naive CST 墙钟列 → 不得再 +8 小时"""
+        record = make_record(id=8)
+        record.created_at = datetime(2026, 10, 20, 19, 40, 36)
+
+        data = BackupService._record_to_dict(record)
+
+        assert data["created_at"] == "2026-10-20 19:40:36"

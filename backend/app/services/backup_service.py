@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -31,6 +31,31 @@ _ERROR_MESSAGE_MAX = 2000
 # cleanup 记录 created_at 为 naive 墙钟（TimestampMixin: DateTime 无 tz），
 # cst_now() 为 aware → 剥离 tzinfo 后比较（asyncpg 同样不接受 aware 参数）
 _NAIVE_NOW = lambda: cst_now().replace(tzinfo=None)  # noqa: E731
+
+# pg_restore --clean 会把全库序列值一并回滚到备份时点（pg_dump 导出的 setval），
+# 恢复后任意表 INSERT 都会主键冲突。deptype='a' 命中 serial/identity 的自有序列；
+# 第三参数保证空表下次 nextval 从 1 开始。
+_SEQ_REPAIR_SQL = """
+DO $$
+DECLARE
+    r RECORD;
+    max_id BIGINT;
+BEGIN
+    FOR r IN
+        SELECT t.relname AS table_name, a.attname AS column_name, s.relname AS seq_name
+        FROM pg_class s
+        JOIN pg_depend d ON d.objid = s.oid AND d.deptype = 'a'
+        JOIN pg_class t ON t.oid = d.refobjid
+        JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
+        WHERE s.relkind = 'S'
+    LOOP
+        EXECUTE format('SELECT COALESCE(MAX(%I), 0) FROM %I', r.column_name, r.table_name)
+            INTO max_id;
+        EXECUTE format('SELECT setval(%L, %s, %s)', r.seq_name, GREATEST(max_id, 1),
+                       CASE WHEN max_id > 0 THEN 'true' ELSE 'false' END);
+    END LOOP;
+END $$;
+"""
 
 
 class BackupService:
@@ -166,7 +191,7 @@ class BackupService:
         先按 id UPDATE，匹配 0 行则按快照 INSERT，保证留痕连续。
         未提供工厂时（如测试）回退当前 session。
         """
-        from sqlalchemy import insert, update
+        from sqlalchemy import insert, text, update
 
         completed_at = cst_now()
         started_at = snapshot.get("started_at")
@@ -186,17 +211,55 @@ class BackupService:
         naive_now = completed_at.replace(tzinfo=None)
 
         async def _apply(db: AsyncSession) -> None:
+            if success:
+                # 序列修复独立事务提交，避免下方 FK 兜底 rollback 把它一并回滚
+                await db.execute(text(_SEQ_REPAIR_SQL))
+                # 恢复把留痕表带回备份时点，其中必然残留「备份任务自身」
+                # pending/running 的中间态行；不收敛的话活动闸门会把页面
+                # 锁到 30 分钟租约到期，恢复后想立刻补一次备份都做不到。
+                await db.execute(
+                    text(
+                        "UPDATE backup_records SET status = 'failed',"
+                        " error_message = '恢复操作重建数据库,该任务被中断',"
+                        " completed_at = :now"
+                        " WHERE status IN ('pending', 'running') AND id <> :own_id"
+                    ),
+                    {"now": completed_at, "own_id": snapshot["id"]},
+                )
+                await db.commit()
             result = await db.execute(
                 update(BackupRecord).where(BackupRecord.id == snapshot["id"]).values(**values)
             )
             if (result.rowcount or 0) == 0:  # pyright: ignore[reportAttributeAccessIssue]
                 # 留痕行已被恢复操作删除 → 按快照重插，保持 id 与留痕连续性
+                try:
+                    await db.execute(
+                        insert(BackupRecord).values(
+                            **snapshot,
+                            **values,
+                            created_at=naive_now,
+                            updated_at=naive_now,
+                        )
+                    )
+                except IntegrityError:
+                    # 恢复到的旧备份 users 表可能不含当前操作人 → operator_id 外键违反；
+                    # 置空操作人重插，保住恢复结果留痕
+                    await db.rollback()
+                    await db.execute(
+                        insert(BackupRecord).values(
+                            **{**snapshot, "operator_id": None},
+                            **values,
+                            created_at=naive_now,
+                            updated_at=naive_now,
+                        )
+                    )
+                # 重插用的是快照里的显式 id，而序列刚被 setval 到恢复时点的
+                # max(id)（不含该行）→ 不推进的话下一次 nextval 必然主键冲突。
                 await db.execute(
-                    insert(BackupRecord).values(
-                        **snapshot,
-                        **values,
-                        created_at=naive_now,
-                        updated_at=naive_now,
+                    text(
+                        "SELECT setval(pg_get_serial_sequence('backup_records', 'id'),"
+                        " GREATEST((SELECT COALESCE(MAX(id), 0) FROM backup_records), 1),"
+                        " true)"
                     )
                 )
             await db.commit()
@@ -319,7 +382,9 @@ class BackupService:
                 )
 
         return {
-            "passed": not invalid_records and not missing,
+            # 窗口内 0 条成功备份同样视为校验未通过：备份连续失败时清理不得
+            # 把仅存的旧备份也删掉，否则系统将无可恢复备份。
+            "passed": len(records) > 0 and not invalid_records and not missing,
             "total": len(records),
             "valid": valid_count,
             "invalid_records": invalid_records,
@@ -334,7 +399,12 @@ class BackupService:
         try:
             check = await self.validate_recent_backups(settings.backup_retention_days)
             if not check["passed"]:
-                detail = f"保留窗口内备份校验未通过: {check['invalid_records'] + check['missing']}"
+                if check["total"] == 0:
+                    detail = "保留窗口内无成功备份，拒绝清理过期备份"
+                else:
+                    detail = (
+                        f"保留窗口内备份校验未通过: {check['invalid_records'] + check['missing']}"
+                    )
                 return await self._finalize(
                     record,
                     success=False,
@@ -466,7 +536,7 @@ class BackupService:
 
         闸门契约见 .trellis/spec/backend/quality-guidelines.md
         「活动任务闸门与互斥锁」：时间窗单源为 settings.backup_task_timeout_minutes，
-        前端 BackupManagement.vue 的同款常量必须与之同提交对齐。
+        列表接口把结果作为 active 返回前端。
         """
         timeout_threshold = cst_now() - timedelta(minutes=settings.backup_task_timeout_minutes)
         result = await self.db.execute(
@@ -525,6 +595,8 @@ class BackupService:
         return {
             "list": [self._record_to_dict(rec) for rec in records],
             "pagination": {"total": total, "page": page, "page_size": page_size},
+            # 全局闸门状态（含僵尸收敛副作用），前端据此禁用入口并决定是否轮询
+            "active": await self.has_active_task(),
         }
 
     async def get_record(self, record_id: int) -> BackupRecord:
@@ -542,7 +614,7 @@ class BackupService:
     @staticmethod
     def _record_to_dict(record: BackupRecord) -> dict:
         """序列化（UTC aware datetime → CST 展示串）"""
-        from app.utils.timezone import utc_to_cst_datetime_str
+        from app.utils.timezone import naive_cst_datetime_str, utc_to_cst_datetime_str
 
         return {
             "id": record.id,
@@ -561,5 +633,6 @@ class BackupService:
             ),
             "started_at": utc_to_cst_datetime_str(record.started_at),
             "completed_at": utc_to_cst_datetime_str(record.completed_at),
-            "created_at": utc_to_cst_datetime_str(record.created_at),
+            # created_at 是 TimestampMixin 的 naive CST 墙钟列，不能再 astimezone（会 +8 小时）
+            "created_at": naive_cst_datetime_str(record.created_at),
         }
