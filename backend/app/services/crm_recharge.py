@@ -476,6 +476,10 @@ class CrmRechargeService:
                 (Customer.crm_customer_id == CrmPayment.crm_customer_id)
                 & (Customer.deleted_at.is_(None)),
             )
+            .outerjoin(
+                CrmCustomer,
+                (CrmCustomer.id == CrmPayment.crm_customer_id) & (CrmCustomer.deleted_at.is_(None)),
+            )
             .outerjoin(imported_subq, imported_subq.c.crm_payment_id == CrmPayment.id)
             .where(CrmPayment.corp_id == corp_id, CrmPayment.deleted_at.is_(None))
         )
