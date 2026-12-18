@@ -469,6 +469,7 @@ class CrmRechargeService:
                 imported_subq.c.recharge_date,
                 imported_subq.c.recharge_created_at,
                 imported_subq.c.recharge_operator_id,
+                CrmCustomer.owner_name,
             )
             .outerjoin(
                 Customer,
@@ -540,7 +541,7 @@ class CrmRechargeService:
                     recharge_created_at=row[7],
                     recharge_operator_id=row[8],
                 )
-            item = self._serialize_payment(payment, customer, imported)
+            item = self._serialize_payment(payment, customer, imported, row[9])
             if status != "all" and item["status"] != status:
                 continue
             items.append(item)
@@ -550,7 +551,12 @@ class CrmRechargeService:
         return items[offset : offset + page_size], total
 
     @staticmethod
-    def _serialize_payment(payment: CrmPayment, customer: Optional[Customer], imported) -> dict:
+    def _serialize_payment(
+        payment: CrmPayment,
+        customer: Optional[Customer],
+        imported,
+        owner_name: Optional[str] = None,
+    ) -> dict:
         imported = imported if imported is not None else None
         if imported is not None:
             status = "imported"
@@ -575,6 +581,7 @@ class CrmRechargeService:
             "external_id": payment.external_id,
             "crm_customer_id": payment.crm_customer_id,
             "crm_customer_name": payment.customer_name,
+            "owner_name": owner_name,
             "contract_external_id": payment.contract_external_id,
             "contract_title": payment.contract_title,
             "amount": str(payment.amount) if payment.amount is not None else None,
@@ -634,7 +641,13 @@ class CrmRechargeService:
         imported = await self.db.scalar(
             select(RechargeRecord).where(RechargeRecord.crm_payment_id == payment.id)
         )
-        return self._serialize_payment(payment, customer, imported)
+        owner_name = await self.db.scalar(
+            select(CrmCustomer.owner_name).where(
+                CrmCustomer.id == payment.crm_customer_id,
+                CrmCustomer.deleted_at.is_(None),
+            )
+        )
+        return self._serialize_payment(payment, customer, imported, owner_name)
 
     async def latest_success_at(self, corp_id: str, month: date) -> Optional[datetime]:
         return await self.db.scalar(

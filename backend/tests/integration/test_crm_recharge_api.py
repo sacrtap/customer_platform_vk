@@ -524,6 +524,7 @@ async def test_list_payments_returns_row_with_import_columns(
     assert Decimal(row["total_amount"]) == crm_env["amount"]
     assert row["recharge_date"] == crm_env["receive_date"].isoformat()
     assert row["bound_customer_id"] == crm_env["customer_id"]
+    assert row["owner_name"] == "负责人"
 
 
 @pytest.mark.asyncio

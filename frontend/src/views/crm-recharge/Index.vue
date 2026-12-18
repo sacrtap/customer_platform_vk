@@ -72,7 +72,7 @@
         :loading="loading"
         :pagination="paginationConfig"
         :row-key="'id'"
-        :scroll="{ x: 1916 }"
+        :scroll="{ x: 2036 }"
         :storage-key="STORAGE_KEY"
         @page-change="onPageChange"
         @page-size-change="onPageSizeChange"
@@ -84,6 +84,12 @@
         <template #crm_customer_name="{ record }">
           <span class="cell-ellipsis" :title="(record as CrmPaymentItem).crm_customer_name || ''">
             {{ (record as CrmPaymentItem).crm_customer_name || '-' }}
+          </span>
+        </template>
+
+        <template #owner_name="{ record }">
+          <span class="cell-ellipsis" :title="(record as CrmPaymentItem).owner_name || ''">
+            {{ (record as CrmPaymentItem).owner_name || '-' }}
           </span>
         </template>
 
@@ -529,13 +535,14 @@ interface ColumnDef {
 const columnDefs: ColumnDef[] = [
   { key: 'external_id', title: '回款ID', width: 96 },
   { key: 'crm_customer_name', title: 'CRM客户', width: 200, ellipsis: true, tooltip: true },
+  { key: 'owner_name', title: '销售负责人', width: 120, ellipsis: true, tooltip: true },
   { key: 'contract_title', title: '合同', width: 240, ellipsis: true, tooltip: true },
   { key: 'amount', title: '回款金额', width: 120, align: 'right' },
   { key: 'receive_date', title: '回款日期', width: 118 },
   { key: 'approve_status', title: '审批', width: 96 },
-  { key: 'industry_label', title: '行业', width: 140, ellipsis: true, tooltip: true },
   { key: 'bound_customer_name', title: '中台客户', width: 160, ellipsis: true, tooltip: true },
   { key: 'status', title: '状态', width: 200 },
+  { key: 'industry_label', title: '行业', width: 140, ellipsis: true, tooltip: true },
   { key: 'recharge_total', title: '入账金额', width: 120, align: 'right' },
   { key: 'recharge_date', title: '归期', width: 118 },
   { key: 'recharge_created_at', title: '入账时间', width: 168 },
