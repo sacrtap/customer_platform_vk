@@ -143,6 +143,22 @@
       <div class="chart-section">
         <div class="section-title">
           <h3>消耗趋势</h3>
+          <div class="trend-granularity">
+            <button
+              class="btn-mini"
+              :class="{ active: granularity === 'day' }"
+              @click="handleGranularityChange('day')"
+            >
+              按天
+            </button>
+            <button
+              class="btn-mini"
+              :class="{ active: granularity === 'month' }"
+              @click="handleGranularityChange('month')"
+            >
+              按月
+            </button>
+          </div>
         </div>
         <div ref="trendChartRef" class="chart-container"></div>
       </div>
@@ -325,6 +341,7 @@ import KpiCard from '@/components/ui/KpiCard.vue'
 import FilterDropdown from '@/components/ui/FilterDropdown.vue'
 import type { ECharts } from 'echarts'
 import { toLocalDateStr } from '@/utils/date'
+import { aggregateMonthly, movingAverage, type TrendRow } from '@/utils/trend'
 import {
   getConsumptionTrend,
   getTopCustomers,
@@ -467,6 +484,24 @@ const topCustomer = ref<TopCustomer | null>(null)
 
 // 图表数据
 const consumptionTrend = ref<ConsumptionTrendItem[]>([])
+// 趋势图粒度：按天（默认）/ 按月，按月在前端把同一份按天数据聚合，不重新请求
+type TrendGranularity = 'day' | 'month'
+const granularity = ref<TrendGranularity>('day')
+const trendRows = computed<TrendRow[]>(() =>
+  granularity.value === 'month' ? aggregateMonthly(consumptionTrend.value) : consumptionTrend.value
+)
+// 结算费用移动平均：按天 7/30 日，按月 3/6 期
+const maSpecs = computed(() =>
+  granularity.value === 'month'
+    ? [
+        { window: 3, label: '3月均线' },
+        { window: 6, label: '6月均线' },
+      ]
+    : [
+        { window: 7, label: '7日均线' },
+        { window: 30, label: '30日均线' },
+      ]
+)
 const topCustomers = ref<TopCustomer[]>([])
 const deviceDistribution = ref<DeviceDistributionItem[]>([])
 
@@ -739,6 +774,20 @@ const initTrendChart = () => {
   if (trendChart) trendChart.dispose()
   trendChart = echarts.init(trendChartRef.value)
 
+  const rows = trendRows.value
+  const maSeries = maSpecs.value.map((spec, index) => ({
+    name: `结算费用${spec.label}`,
+    type: 'line',
+    smooth: true,
+    yAxisIndex: 0,
+    data: movingAverage(
+      rows.map((row) => row.cost),
+      spec.window
+    ),
+    itemStyle: { color: CHART_COLORS[2 + index] },
+    lineStyle: { type: 'dashed', width: 1.5 },
+  }))
+
   const option = {
     tooltip: {
       trigger: 'axis',
@@ -747,9 +796,13 @@ const initTrendChart = () => {
       formatter: function (params: any[]) {
         let result = params[0].axisValue + '<br/>'
         params.forEach((param) => {
-          if (param.seriesName === '结算费用') {
+          if (param.seriesName === '结算费用' || param.seriesName.includes('均线')) {
             result +=
-              param.marker + param.seriesName + ': ¥' + param.value.toLocaleString() + '<br/>'
+              param.marker +
+              param.seriesName +
+              ': ¥' +
+              Number(param.value).toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+              '<br/>'
           } else {
             result +=
               param.marker + param.seriesName + ': ' + param.value.toLocaleString() + ' 单<br/>'
@@ -759,14 +812,14 @@ const initTrendChart = () => {
       },
     },
     legend: {
-      data: ['结算费用', '订单数量'],
+      data: ['结算费用', '订单数量', ...maSeries.map((s) => s.name)],
       top: '0%',
       textStyle: { color: TEXT_MUTED },
     },
     grid: { left: '3%', right: '4%', bottom: '3%', top: '15%', containLabel: true },
     xAxis: {
       type: 'category',
-      data: consumptionTrend.value.map((item) => item.date || item.period),
+      data: rows.map((row) => row.date ?? ''),
       axisLine: { lineStyle: { color: AXIS_LINE } },
       axisLabel: { color: TEXT_MUTED },
     },
@@ -792,7 +845,7 @@ const initTrendChart = () => {
         type: 'line',
         smooth: true,
         yAxisIndex: 0,
-        data: consumptionTrend.value.map((item) => item.cost),
+        data: rows.map((row) => row.cost),
         itemStyle: { color: CHART_COLORS[0] },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
@@ -806,7 +859,7 @@ const initTrendChart = () => {
         type: 'line',
         smooth: true,
         yAxisIndex: 1,
-        data: consumptionTrend.value.map((item) => item.order_count),
+        data: rows.map((row) => row.order_count),
         itemStyle: { color: CHART_COLORS[1] },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
@@ -815,9 +868,16 @@ const initTrendChart = () => {
           ]),
         },
       },
+      ...maSeries,
     ],
   }
   trendChart.setOption(option)
+}
+
+const handleGranularityChange = (value: TrendGranularity) => {
+  if (granularity.value === value) return
+  granularity.value = value
+  initTrendChart()
 }
 
 const initDeviceCharts = () => {
@@ -989,6 +1049,15 @@ onUnmounted(() => {
 .btn-mini:hover {
   border-color: #93c5fd;
   background: #eff6ff;
+}
+.btn-mini.active {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: #eff6ff;
+}
+.trend-granularity {
+  display: flex;
+  gap: 6px;
 }
 
 .refresh-spin {
