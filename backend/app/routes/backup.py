@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..middleware.auth import auth_required, require_permission
 from ..models.backup import BackupRecord
 from ..services.backup_service import BackupService
+from ..utils.timezone import cst_today
 
 logger = logging.getLogger(__name__)
 
@@ -126,8 +127,11 @@ async def update_backup_schedule(request: Request):
 async def list_backup_records(request: Request):
     """获取备份任务记录列表（分页）"""
     try:
-        page = int(request.args.get("page", 1))
-        page_size = int(request.args.get("page_size", 20))
+        try:
+            page = max(1, int(request.args.get("page", 1)))
+            page_size = min(max(1, int(request.args.get("page_size", 20))), 100)
+        except (ValueError, TypeError):
+            return json({"code": 400, "message": "page 和 page_size 必须为整数"}, status=400)
         task_type = request.args.get("task_type")
 
         service = BackupService(db=request.ctx.db_session)
@@ -272,6 +276,111 @@ async def restore_backup(request: Request, record_id: int):
         )
     except Exception as e:
         logger.error("创建备份恢复任务失败: %s", e)
+        return json({"code": 500, "message": f"创建失败: {str(e)}"}, status=500)
+
+
+@backup_bp.post("/upload")
+@auth_required
+@require_permission("system:database_backup")
+async def upload_backup_file(request: Request):
+    """上传本地备份文件并做 pg_restore --list 校验（恢复前检查）"""
+    try:
+        uploaded = (request.files or {}).get("file")
+        if uploaded is None:
+            return json({"code": 400, "message": "请选择要上传的备份文件"}, status=400)
+
+        db_session: AsyncSession = request.ctx.db_session
+        service = BackupService(db=db_session)
+        try:
+            saved = await service.save_uploaded_dump(uploaded.name, uploaded.body)
+        except ValueError as e:
+            return json({"code": 400, "message": str(e)}, status=400)
+
+        try:
+            info = await service.inspect_dump(saved["file_path"])
+        except Exception as e:
+            # 校验失败/异常的上传文件不保留，避免占用备份目录
+            service.delete_uploaded_dump(saved["file_path"])
+            if isinstance(e, ValueError):
+                return json({"code": 400, "message": str(e)}, status=400)
+            raise
+
+        return json(
+            {"code": 0, "message": "备份文件校验通过", "data": {**saved, **info}},
+            status=201,
+        )
+    except Exception as e:
+        logger.error("上传备份文件失败: %s", e)
+        return json({"code": 500, "message": f"上传失败: {str(e)}"}, status=500)
+
+
+@backup_bp.post("/restore-upload")
+@auth_required
+@require_permission("system:database_backup")
+async def restore_uploaded_backup(request: Request):
+    """用本地上传的备份文件恢复（破坏性，需输入固定确认词，异步执行）"""
+    try:
+        data = request.json if isinstance(request.json, dict) else {}
+        if data.get("confirm") != "确认恢复":
+            return json({"code": 400, "message": "请输入「确认恢复」以继续"}, status=400)
+        file_path = data.get("file_path")
+        if not isinstance(file_path, str) or not file_path:
+            return json({"code": 400, "message": "缺少备份文件路径"}, status=400)
+
+        db_session: AsyncSession = request.ctx.db_session
+        operator_id = request.ctx.user["user_id"]
+        service = BackupService(db=db_session)
+
+        try:
+            abs_path = service.resolve_uploaded_source(file_path)
+        except ValueError as e:
+            message = str(e)
+            status = 404 if "不存在" in message else 400
+            return json({"code": status, "message": message}, status=status)
+
+        # 恢复前再校验一次文件（防止上传后文件被替换或损坏）
+        try:
+            await service.inspect_dump(file_path)
+        except ValueError as e:
+            return json({"code": 400, "message": str(e)}, status=400)
+
+        if await service.has_active_task():
+            return json(
+                {"code": 409, "message": "已有备份/恢复任务正在执行中，请等待其完成后再操作"},
+                status=409,
+            )
+
+        record = await service.create_record(
+            "local_restore",
+            operator_id=operator_id,
+            file_path=file_path,
+            backup_date=cst_today(),
+        )
+
+        # 恢复可能耗时数分钟：用独立 session 后台执行，避免 HTTP 超时
+        async_session_maker = request.app.ctx.async_session_maker
+        restore_record_id = record.id
+
+        async def run_restore():
+            async with async_session_maker() as new_session:
+                bg_service = BackupService(
+                    db=new_session,
+                    session_factory=async_session_maker,  # 恢复后留痕表被 DROP，需新连接写终态
+                )
+                await bg_service.execute_restore(restore_record_id, abs_path)
+
+        request.app.add_task(run_restore())
+
+        return json(
+            {
+                "code": 0,
+                "message": "恢复任务已创建",
+                "data": BackupService._record_to_dict(record),
+            },
+            status=201,
+        )
+    except Exception as e:
+        logger.error("创建上传恢复任务失败: %s", e)
         return json({"code": 500, "message": f"创建失败: {str(e)}"}, status=500)
 
 

@@ -7,13 +7,16 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    TZ=Asia/Shanghai
 
 # 设置工作目录
 WORKDIR /app
 
 # 安装系统依赖
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# tzdata 必装：app/main.py 的 _force_cst_timezone() 依赖 time.tzset() 解析
+# Asia/Shanghai，slim 镜像缺 tzdata 时会静默回退 UTC（*_at 字段偏 8h）。
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
     libmagic1 \
@@ -22,6 +25,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
     gnupg \
+    tzdata \
+    && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
+    && echo "$TZ" > /etc/timezone \
     && rm -rf /var/lib/apt/lists/*
 
 # 安装 PostgreSQL 18 客户端工具（pg_dump / pg_restore）
@@ -50,8 +56,10 @@ COPY alembic.ini .
 COPY scripts/ ./scripts/
 COPY templates/ ./templates/
 
-# 创建 uploads 目录
-RUN mkdir -p /app/uploads && chmod 755 /app/uploads
+# 创建 uploads 与备份目录：app_backups 命名卷首次挂载会继承此目录属主，
+# 否则以 root 属主生成、非 root 的 appuser 无法写备份
+RUN mkdir -p /app/uploads /app/data/backups && \
+    chmod 755 /app/uploads /app/data/backups
 
 # 创建非 root 用户
 RUN useradd --create-home --shell /bin/bash appuser && \

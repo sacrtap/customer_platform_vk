@@ -13,7 +13,9 @@ from app.routes.backup import (
     list_backup_records,
     perform_backup,
     restore_backup,
+    restore_uploaded_backup,
     update_backup_schedule,
+    upload_backup_file,
 )
 
 
@@ -189,6 +191,20 @@ class TestUpdateBackupSchedule:
 
         assert response.status == 400
 
+    async def test_put_schedule_partial_update_keeps_time(self, mock_request, mock_config):
+        """仅传 enabled → backup_time 沿用配置现值"""
+        with (
+            patch_permissions({"system:database_backup"}),
+            patch_scheduler(job=None),
+            patch_get_or_create(mock_config),
+            patch("app.routes.backup._reschedule_job") as mock_reschedule,
+        ):
+            mock_request.json = {"enabled": True}
+            response = await update_backup_schedule(mock_request)
+
+        assert response.status == 200
+        mock_reschedule.assert_called_once_with(mock_request, True, "02:00")
+
 
 class TestListBackupRecords:
     """记录列表接口"""
@@ -198,6 +214,7 @@ class TestListBackupRecords:
         service_result = {
             "list": [{"id": 1, "task_type": "daily_backup", "status": "success"}],
             "pagination": {"total": 1, "page": 1, "page_size": 20},
+            "active": False,
         }
         with (
             patch_permissions({"system:view"}),
@@ -220,6 +237,37 @@ class TestListBackupRecords:
             response = await list_backup_records(mock_request)
 
         assert response.status == 403
+
+    async def test_list_invalid_pagination_returns_400(self, mock_request):
+        """分页参数非整数 → 400"""
+        with patch_permissions({"system:view"}):
+            mock_request.args = {"page": "abc"}
+            response = await list_backup_records(mock_request)
+
+        assert response.status == 400
+        body = parse_response_body(response)
+        assert "整数" in body["message"]
+
+    async def test_list_clamps_pagination(self, mock_request):
+        """page 下限 1、page_size 上限 100"""
+        with (
+            patch_permissions({"system:view"}),
+            patch(
+                "app.routes.backup.BackupService.list_records",
+                new=AsyncMock(
+                    return_value={
+                        "list": [],
+                        "pagination": {"total": 0, "page": 1, "page_size": 100},
+                        "active": False,
+                    }
+                ),
+            ) as list_mock,
+        ):
+            mock_request.args = {"page": "0", "page_size": "500"}
+            response = await list_backup_records(mock_request)
+
+        assert response.status == 200
+        list_mock.assert_awaited_once_with(page=1, page_size=100, task_type=None)
 
 
 class TestGetBackupRecord:
@@ -557,3 +605,233 @@ class TestDownloadBackup:
         assert response.status == 400
         body = parse_response_body(response)
         assert "路径非法" in body["message"]
+
+    async def test_download_success(self, mock_request, tmp_path):
+        """文件存在 → 以服务端真实文件名流式返回"""
+        from app.models.backup import BackupRecord
+
+        (tmp_path / "backup_20261020_020000.dump").write_bytes(b"dump")
+        record = BackupRecord(
+            id=1,
+            task_type="daily_backup",
+            status="success",
+            file_path="backup_20261020_020000.dump",
+        )
+
+        with (
+            patch_permissions({"system:database_backup"}),
+            patch("app.routes.backup.BackupService.get_record", new=AsyncMock(return_value=record)),
+            patch("app.routes.backup.BackupService._backup_root", return_value=tmp_path),
+            patch("sanic.response.file", new=AsyncMock(return_value="sentinel")) as file_mock,
+        ):
+            response = await download_backup(mock_request, 1)
+
+        assert response == "sentinel"
+        file_mock.assert_awaited_once_with(
+            str((tmp_path / record.file_path).resolve()),
+            filename="backup_20261020_020000.dump",
+            mime_type="application/octet-stream",
+        )
+
+    async def test_download_missing_file_returns_404(self, mock_request, tmp_path):
+        """记录有路径但文件不存在 → 404"""
+        from app.models.backup import BackupRecord
+
+        record = BackupRecord(
+            id=1, task_type="daily_backup", status="success", file_path="gone.dump"
+        )
+
+        with (
+            patch_permissions({"system:database_backup"}),
+            patch("app.routes.backup.BackupService.get_record", new=AsyncMock(return_value=record)),
+            patch("app.routes.backup.BackupService._backup_root", return_value=tmp_path),
+        ):
+            response = await download_backup(mock_request, 1)
+
+        assert response.status == 404
+        body = parse_response_body(response)
+        assert "不存在" in body["message"]
+
+
+class TestUploadBackupFile:
+    """本地上传备份文件接口"""
+
+    async def test_requires_file(self, mock_request):
+        mock_request.files = {}
+        with patch_permissions({"system:database_backup"}):
+            response = await upload_backup_file(mock_request)
+
+        assert response.status == 400
+        assert "请选择" in parse_response_body(response)["message"]
+
+    async def test_returns_inspection_summary(self, mock_request):
+        uploaded = MagicMock()
+        uploaded.name = "local.dump"
+        uploaded.body = b"PGDMPdata"
+        mock_request.files = {"file": uploaded}
+
+        with (
+            patch_permissions({"system:database_backup"}),
+            patch(
+                "app.routes.backup.BackupService.save_uploaded_dump",
+                new=AsyncMock(return_value={"file_path": "uploaded_1.dump", "file_size_bytes": 8}),
+            ),
+            patch(
+                "app.routes.backup.BackupService.inspect_dump",
+                new=AsyncMock(return_value={"table_count": 12, "file_size_bytes": 8}),
+            ),
+        ):
+            response = await upload_backup_file(mock_request)
+
+        assert response.status == 201
+        body = parse_response_body(response)
+        assert body["code"] == 0
+        assert body["data"]["file_path"] == "uploaded_1.dump"
+        assert body["data"]["table_count"] == 12
+
+    async def test_rejects_invalid_upload(self, mock_request):
+        uploaded = MagicMock()
+        uploaded.name = "local.sql"
+        uploaded.body = b"SQL text"
+        mock_request.files = {"file": uploaded}
+
+        with (
+            patch_permissions({"system:database_backup"}),
+            patch(
+                "app.routes.backup.BackupService.save_uploaded_dump",
+                new=AsyncMock(
+                    side_effect=ValueError("仅支持 .dump/.backup 格式的 PostgreSQL 备份文件")
+                ),
+            ),
+        ):
+            response = await upload_backup_file(mock_request)
+
+        assert response.status == 400
+        assert "仅支持" in parse_response_body(response)["message"]
+
+    async def test_discards_file_when_inspection_fails(self, mock_request):
+        uploaded = MagicMock()
+        uploaded.name = "local.dump"
+        uploaded.body = b"PGDMPdata"
+        mock_request.files = {"file": uploaded}
+
+        with (
+            patch_permissions({"system:database_backup"}),
+            patch(
+                "app.routes.backup.BackupService.save_uploaded_dump",
+                new=AsyncMock(return_value={"file_path": "uploaded_1.dump", "file_size_bytes": 8}),
+            ),
+            patch(
+                "app.routes.backup.BackupService.inspect_dump",
+                new=AsyncMock(side_effect=ValueError("pg_restore --list 校验失败: bad archive")),
+            ),
+            patch("app.routes.backup.BackupService.delete_uploaded_dump") as delete_mock,
+        ):
+            response = await upload_backup_file(mock_request)
+
+        assert response.status == 400
+        delete_mock.assert_called_once_with("uploaded_1.dump")
+
+
+class TestRestoreUploadedBackup:
+    """用本地上传文件恢复接口(固定确认词 + 并发闸门)"""
+
+    @staticmethod
+    def make_restore_record():
+        from app.models.backup import BackupRecord
+        from app.models.users import User
+
+        record = BackupRecord(
+            id=31,
+            task_type="local_restore",
+            status="pending",
+            operator_id=1,
+            file_path="uploaded_1.dump",
+            backup_date=date(2026, 12, 17),
+        )
+        record.operator = User(id=1, username="zhangsan", real_name="张三")
+        return record
+
+    async def test_requires_confirm_phrase(self, mock_request):
+        mock_request.json = {"file_path": "uploaded_1.dump"}
+        with patch_permissions({"system:database_backup"}):
+            response = await restore_uploaded_backup(mock_request)
+
+        assert response.status == 400
+        assert "确认恢复" in parse_response_body(response)["message"]
+
+    async def test_rejects_non_uploaded_path(self, mock_request):
+        mock_request.json = {"file_path": "backup_20261020_020000.dump", "confirm": "确认恢复"}
+        with (
+            patch_permissions({"system:database_backup"}),
+            patch(
+                "app.routes.backup.BackupService.resolve_uploaded_source",
+                side_effect=ValueError("仅支持恢复本页面上传的备份文件"),
+            ),
+        ):
+            response = await restore_uploaded_backup(mock_request)
+
+        assert response.status == 400
+        assert "本页面上传" in parse_response_body(response)["message"]
+
+    async def test_blocked_by_active_task_returns_409(self, mock_request):
+        mock_request.json = {"file_path": "uploaded_1.dump", "confirm": "确认恢复"}
+        with (
+            patch_permissions({"system:database_backup"}),
+            patch(
+                "app.routes.backup.BackupService.resolve_uploaded_source",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "app.routes.backup.BackupService.inspect_dump",
+                new=AsyncMock(return_value={"table_count": 1}),
+            ),
+            patch(
+                "app.routes.backup.BackupService.has_active_task",
+                new=AsyncMock(return_value=True),
+            ),
+            patch("app.routes.backup.BackupService.create_record", new=AsyncMock()) as create_mock,
+        ):
+            response = await restore_uploaded_backup(mock_request)
+
+        assert response.status == 409
+        create_mock.assert_not_called()
+
+    async def test_creates_restore_task(self, mock_request):
+        record = self.make_restore_record()
+        mock_request.json = {"file_path": "uploaded_1.dump", "confirm": "确认恢复"}
+
+        with (
+            patch_permissions({"system:database_backup"}),
+            patch(
+                "app.routes.backup.BackupService.resolve_uploaded_source",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "app.routes.backup.BackupService.inspect_dump",
+                new=AsyncMock(return_value={"table_count": 1}),
+            ),
+            patch(
+                "app.routes.backup.BackupService.has_active_task",
+                new=AsyncMock(return_value=False),
+            ),
+            patch(
+                "app.routes.backup.BackupService.create_record",
+                new=AsyncMock(return_value=record),
+            ) as create_mock,
+            patch(
+                "app.routes.backup.BackupService.execute_restore",
+                new=AsyncMock(return_value=record),
+            ),
+        ):
+            response = await restore_uploaded_backup(mock_request)
+
+        assert response.status == 201
+        body = parse_response_body(response)
+        assert body["data"]["task_type"] == "local_restore"
+        assert body["data"]["operator_name"] == "张三"
+        kwargs = create_mock.await_args.kwargs
+        # 上传本地文件恢复用独立类型，与按记录恢复（restore）区分
+        assert create_mock.await_args.args[0] == "local_restore"
+        assert kwargs["file_path"] == "uploaded_1.dump"
+        assert kwargs["operator_id"] == 1
