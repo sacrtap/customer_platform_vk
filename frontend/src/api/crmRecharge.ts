@@ -9,6 +9,8 @@ export interface CrmPaymentItem {
   external_id: number
   crm_customer_id: number | null
   crm_customer_name: string | null
+  /** CRM 客户对应销售负责人 */
+  owner_name: string | null
   contract_external_id: number | null
   contract_title: string | null
   /** 源回款金额（字符串十进制，避免浮点误差） */

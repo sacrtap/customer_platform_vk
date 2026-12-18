@@ -32,6 +32,7 @@ const payment = {
   external_id: 900101,
   crm_customer_id: 1,
   crm_customer_name: '验收宜家家居',
+  owner_name: '张三',
   contract_external_id: 7001,
   contract_title: '宜家年度框架',
   amount: '1200.50',
@@ -135,9 +136,13 @@ describe('CrmRecharge Index', () => {
     const text = wrapper.text()
     expect(text).toContain('#900101')
     expect(text).toContain('验收宜家家居')
+    expect(text).toContain('张三')
     expect(text).toContain('待导入')
     expect(text).toContain('宜家')
     expect(getCrmPaymentsMock).toHaveBeenCalled()
+    const headers = wrapper.findAll('th').map((th) => th.text().replace(/\s+/g, ''))
+    expect(headers.indexOf('销售负责人')).toBe(headers.indexOf('CRM客户') + 1)
+    expect(headers.indexOf('行业')).toBe(headers.indexOf('状态') + 1)
   })
 
   it('CRM 未启用时按钮仍可点击，点击导入给出明确原因', async () => {

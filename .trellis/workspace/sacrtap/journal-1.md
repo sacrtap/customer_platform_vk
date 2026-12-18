@@ -1394,3 +1394,26 @@ fixture 客户名 10 汉字、新增全列横向溢出断言。
 ### Status
 
 [OK] **Completed**
+
+
+## Session 56: CRM充值管理列表新增销售负责人列并调整行业列位置
+<!-- trellis-session: v=2 fp=237a4d871417782f -->
+
+**Date**: 2026-12-18
+**Task**: CRM充值管理列表新增销售负责人列并调整行业列位置
+**Branch**: `main`
+
+### Summary
+
+CRM回款列表关联crm_customers返回owner_name，前端在CRM客户列后新增销售负责人列、行业列移至状态列后；补充前后端测试断言并通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `150b75a` | feat(crm-recharge): 列表新增销售负责人列并调整行业列位置 |
+| `d7d3383` | fix(crm-recharge): 补回回款列表的 CRM 客户关联查询 |
+
+### Status
+
+[OK] **Completed**

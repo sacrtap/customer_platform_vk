@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 55
+- **Total Sessions**: 56
 - **Last Active**: 2026-12-18
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1396 | Active |
+| `journal-1.md` | ~1419 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 56 | 2026-12-18 | CRM充值管理列表新增销售负责人列并调整行业列位置 | `150b75a`, `d7d3383` | `main` |
 | 55 | 2026-12-18 | 消耗趋势图按天/按月切换与移动平均线 | `3cf2aa3`, `806c2f2` | `main` |
 | 54 | 2026-12-03 | 客户管理列表新增「是否对账」筛选 | `4b6a615`, `2246ee2` | `main` |
 | 53 | 2026-12-01 | 结算单与 VR 结算单支持移除减免 | `6b3941c` | `feature/remove-discount` |
