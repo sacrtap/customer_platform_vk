@@ -1371,3 +1371,26 @@ fixture 客户名 10 汉字、新增全列横向溢出断言。
 ### Status
 
 [OK] **Completed**
+
+
+## Session 55: 消耗趋势图按天/按月切换与移动平均线
+<!-- trellis-session: v=2 fp=afd75fa0e6e7bcc9 -->
+
+**Date**: 2026-12-18
+**Task**: 消耗趋势图按天/按月切换与移动平均线
+**Branch**: `main`
+
+### Summary
+
+消耗分析页「消耗趋势」图新增按天/按月切换（默认按天）与结算费用 7/30 日均线（按月 3/6 期）。按月在前端按 CST 日期串聚合，避免 UTC 本地日起点被 SQL date_trunc 归错月；新增 utils/trend.ts 纯函数与 8 个单测，同步消耗分析 spec。PR #151 已合并（52dd61f）。验证：vitest 8 passed、type-check/eslint/prettier 通过、浏览器实测按天与按月视图及 tooltip 正常。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3cf2aa3` | feat(analytics): 消耗趋势图支持按天/按月切换并新增移动平均线 |
+| `806c2f2` | chore(task): 回填消耗趋势图表任务的分支与 PR 信息 |
+
+### Status
+
+[OK] **Completed**
