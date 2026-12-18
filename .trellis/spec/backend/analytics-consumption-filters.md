@@ -108,3 +108,38 @@ finally:
 
 **有效性必须实证**：改好后注入 bug（临时从 cache_key 删掉 `:{erp_system}`）确认测试
 FAILED，再还原确认 PASSED。只跑通过不注入验证，无法证明测试真的能捕获缺陷。
+
+## 视图粒度（按天 / 按月）与前端聚合
+
+> 2026-12-18：消耗趋势图新增「按天 / 按月」切换与结算费用 7/30 期移动平均线。接口不变，按月聚合在前端完成。
+
+### 契约
+
+- `/consumption/trend` 始终返回**按天**数据（`date` 已是 CST 日期串 `YYYY-MM-DD`）。
+- 按月聚合在前端：`frontend/src/utils/trend.ts::aggregateMonthly` 按 `date.slice(0, 7)` 求和，
+  跳过 `date` 为空的行，输出按月份升序。
+- 移动平均：`movingAverage(values, window)`，窗口不足时对已有前缀求均值（partial window），
+  输出与输入等长，保证曲线从第一个点连续。
+- 粒度只影响图表：KPI（`calculateStats`）、客户排行、设备分布始终使用按天数据。
+
+### 为什么不在 SQL 里按月聚合
+
+`DailyConsumption.consumption_date` 是 `DateTime(timezone=True)`，存的是**本地日期的 UTC 起点**
+（CST 每月 1 日 00:00 = UTC 上月最后一天 16:00）。直接
+`date_trunc('month', consumption_date)` 会把每月 1 日的数据归到上个月。
+若确需 SQL 侧聚合，必须先用 `timezone('Asia/Shanghai', consumption_date)` 再 `date_trunc`。
+
+### Tests Required
+
+- `frontend/src/utils/__tests__/trend.test.ts`：跨月边界分属不同月、同月求和、跳过空日期、
+  空数组、单点、窗口不足（partial window）、窗口 1、滚动窗口。
+
+### Wrong vs Correct
+
+```ts
+// Wrong：SQL 直接按月截断，每月 1 日数据落入上月
+func.date_trunc("month", DailyConsumption.consumption_date)
+
+// Correct：前端按已转好的 CST 日期串聚合
+aggregateMonthly(consumptionTrend.value) // 按 date.slice(0, 7) 求和
+```
