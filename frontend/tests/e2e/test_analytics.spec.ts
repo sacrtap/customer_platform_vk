@@ -204,7 +204,9 @@ test.describe('消耗分析功能', () => {
     await expect(kpiCards.nth(1).locator('.kpi-label')).toContainText('订单总量')
     await expect(kpiCards.nth(2).locator('.kpi-label')).toContainText('活跃客户数')
     await expect(kpiCards.nth(3).locator('.kpi-label')).toContainText('日均消耗')
-    await expect(kpiCards.nth(4).locator('.kpi-label')).toContainText('消耗最高客户')
+    await expect(kpiCards.nth(4).locator('.kpi-label')).toContainText('周期内平均客单价')
+    // 值必须是货币金额或 '-'（无订单兜底），不能是 NaN/Infinity
+    await expect(kpiCards.nth(4).locator('.kpi-value')).toHaveText(/^(¥[\d,]+\.\d{2}|-)$/)
   })
 
   test('页面布局完整性', async ({ page }) => {

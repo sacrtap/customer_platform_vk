@@ -1463,3 +1463,25 @@ CRM回款列表关联crm_customers返回owner_name，前端在CRM客户列后新
 ### Status
 
 [OK] **Completed**
+
+
+## Session 59: 消耗分析 KPI 卡片改为周期内平均客单价
+<!-- trellis-session: v=2 fp=02239a924584f77e -->
+
+**Date**: 2026-12-21
+**Task**: 消耗分析 KPI 卡片改为周期内平均客单价
+**Branch**: `feat/analytics-avg-order-value`
+
+### Summary
+
+消耗分析页第 5 张 KPI 卡片「消耗最高客户」改为「周期内平均客单价」（总消耗÷订单总量，无订单显示 -）；修复空筛选时统计残留旧值；同步 e2e 断言与前端质量规范。验证：type-check/eslint/playwright 2 passed + 浏览器实测。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `4ff395c` | feat(analytics): 消耗分析 KPI 卡片改为周期内平均客单价 |
+
+### Status
+
+[OK] **Completed**

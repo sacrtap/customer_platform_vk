@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 58
+- **Total Sessions**: 59
 - **Last Active**: 2026-12-21
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1465 | Active |
+| `journal-1.md` | ~1487 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 59 | 2026-12-21 | 消耗分析 KPI 卡片改为周期内平均客单价 | `4ff395c` | `feat/analytics-avg-order-value` |
 | 58 | 2026-12-21 | 预测消费 v2-v4.1：金额优先、口径校准、季节因子与规则抽屉；方案归档 docs/specs | `74ff849`, `85da22d`, `9c87844` | `feat/consumption-forecast-logic` |
 | 57 | 2026-12-21 | 计费规则列表列宽优化 | `b70632a` | `fix/pricing-rules-column-layout` |
 | 56 | 2026-12-18 | CRM充值管理列表新增销售负责人列并调整行业列位置 | `150b75a`, `d7d3383` | `main` |

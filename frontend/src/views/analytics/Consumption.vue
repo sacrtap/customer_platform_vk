@@ -56,10 +56,11 @@
         :trend-type="avgTrend >= 0 ? 'up' : 'down'"
       />
       <KpiCard
-        label="消耗最高客户"
-        :value="topCustomer?.customer_name || '-'"
-        :trend="`消耗 ${formatCurrency(topCustomer?.cost || 0)}`"
+        label="周期内平均客单价"
+        :value="avgOrderValue === null ? '-' : formatCurrency(avgOrderValue)"
+        :trend="`订单 ${formatNumber(totalOrderCount)} 单`"
         trend-type="neutral"
+        hint="周期内平均客单价 = 总消耗金额 ÷ 订单总量"
       />
     </div>
 
@@ -474,13 +475,16 @@ let deviceOrderChart: ECharts | null = null
 // 统计数据
 const totalConsumption = ref(0)
 const totalOrderCount = ref(0)
+// 周期内平均客单价：与「总消耗金额 / 订单总量」同源，无订单时无意义，由模板显示 '-'
+const avgOrderValue = computed(() =>
+  totalOrderCount.value > 0 ? totalConsumption.value / totalOrderCount.value : null
+)
 const orderTrend = ref(0)
 const activeCustomers = ref(0)
 const activeRate = ref(0)
 const dailyAverage = ref(0)
 const trend = ref(0)
 const avgTrend = ref(0)
-const topCustomer = ref<TopCustomer | null>(null)
 
 // 图表数据
 const consumptionTrend = ref<ConsumptionTrendItem[]>([])
@@ -720,9 +724,6 @@ const loadTopCustomersData = async (forceRefresh = false) => {
     force_refresh: forceRefresh || undefined,
   })
   topCustomers.value = res.data || []
-  if (topCustomers.value.length > 0) {
-    topCustomer.value = topCustomers.value[0]
-  }
 }
 
 const loadDeviceData = async (forceRefresh = false) => {
@@ -745,6 +746,12 @@ const loadDeviceData = async (forceRefresh = false) => {
 }
 
 const calculateStats = () => {
+  // 先归零：筛选结果为空或仅 1 天时，避免沿用上一次的统计值（含平均客单价）
+  totalConsumption.value = 0
+  totalOrderCount.value = 0
+  dailyAverage.value = 0
+  trend.value = 0
+  orderTrend.value = 0
   if (consumptionTrend.value.length > 0) {
     totalConsumption.value = consumptionTrend.value.reduce((sum, item) => sum + (item.cost || 0), 0)
     totalOrderCount.value = consumptionTrend.value.reduce(
