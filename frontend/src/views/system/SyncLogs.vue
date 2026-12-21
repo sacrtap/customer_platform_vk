@@ -155,7 +155,9 @@
         <template #progress="{ record }">
           <div v-if="record.status === 'running'" class="progress-cell">
             <a-progress
-              :percent="Math.round((record.completed_days / record.total_days) * 100)"
+              :percent="
+                record.total_days > 0 ? Math.min(1, record.completed_days / record.total_days) : 0
+              "
               :status="getProgressStatus(record.status)"
               :show-text="false"
               size="small"

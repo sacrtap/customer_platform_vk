@@ -6,7 +6,8 @@
 
 - 触发：预测消费页面 MVP 实现（替代旧"预测回款"）
 - 关键决策：预测回款 → 预测消费；基于用量（order_count）× 单价矩阵估算
-- 渐进式：数据 <3 月用保持，3-6 月滚动均值，6-12 月环比加权，≥12 月同比修正
+- 算法：基线 = 最新完整 CST 月；取基线月及前 2 月的客户×设备月用量做 3:2:1 加权移动平均；
+  仅 1 月数据 → 保持；窗口内无记录但历史欠活跃 → 冷启动；休眠客户保留 0 元行
 
 ## Signatures
 
@@ -78,7 +79,7 @@ consumption_forecast_unit_prices: dict = {"L": 14.5, "N": 30.0, "X": 30.0}
     "customer_id": 1, "company_id": "C001", "customer_name": "客户A",
     "device_type": "L",
     "estimated_usage": 100, "unit_price": 14.5, "forecast_amount": 1450.0,
-    "forecast_method": "historical_hold|cold_start|trimmed",
+    "forecast_method": "moving_average|historical_hold|cold_start|trimmed|dormant",
     "is_active": true, "consume_level": "C1"
   }],
   "summary": {
@@ -99,8 +100,10 @@ consumption_forecast_unit_prices: dict = {"L": 14.5, "N": 30.0, "X": 30.0}
 }]
 ```
 
-- `is_actual` **仅当该月 actual > 0** 时为 true（有真实数据才标实盘）
-- 未来月份 forecast 统一用 `_estimate_future_consumption()`（活跃客户预测口径，与 summary.total_forecast 一致）
+- **已结束的自然月恒为实盘**（`is_actual=true`，无数据时 `actual=null`、`forecast=0`），不把未来预测值画到过去月
+- 当月：`is_actual = actual > 0`（整月预测柱 + 累计实盘线）；未来月 `forecast` 统一用 `_estimate_future_consumption()`（与 summary.total_forecast 一致）
+- `forecast_months` 从**当前 CST 月**起算 N 个月（最多 24，可跨年），趋势起点按 `apply_to` 取 1 月或当前月；该参数**不影响 forecast 明细行数**
+- 明细是「未来每月」的估算，`year/month` 只影响实盘与筛选，不做行截断
 - ⚠️ 旧 `_estimate_month_consumption`（全部原始 order_count × 单价）与 summary 口径差 15 倍，已被移除——预测值必须口径统一
 
 ### data-readiness 响应
@@ -129,23 +132,26 @@ consumption_forecast_unit_prices: dict = {"L": 14.5, "N": 30.0, "X": 30.0}
 | Condition | Behavior |
 |-----------|----------|
 | 无消费数据（`_get_latest_usage_month` 返回 None） | forecast 返回 `[]`，readiness 返回 months=0/low |
-| 冷启动客户（原始 order_count=0 且有消费等级） | 用同 device_type + consume_level 均值，method=cold_start |
-| 离群（order_count > 3×同类型均值） | 截断到 3×均值，method=trimmed |
-| 休眠客户（3 月无记录） | is_active=false，不纳入 total_forecast 但保留明细行 |
-| 冷启动后又被截断 | method 仍为 cold_start（优先级：cold_start > trimmed > historical_hold） |
+| 冷启动客户（窗口内无用量但历史有记录，且恰有消费等级数据） | 同 device_type + consume_level 月均，缺失该组合时退到同 device_type 月均，method=cold_start |
+| 离群（估算 > 3×同设备月总量中位数） | 截断到 3×中位数，method=trimmed |
+| 休眠客户（窗口内用量为 0） | is_active=false，forecast_amount=0，method=dormant，保留明细行 |
+| 冷启动后又被截断 | method 仍为 cold_start（优先级：cold_start > trimmed > moving_average/historical_hold） |
+| 最新数据月 = 当前月 | 存在更早数据时基线回退到上一月（避免半月用量当整月基线） |
 
 ## Good/Base/Bad Cases
 
-- Good: 活跃客户 L=100 套 → 100×14.5=1450, method=historical_hold, is_active=true
+- Good: 活跃客户 3 月用量 100/200/300（越近越大）→ 233 套，method=moving_average, is_active=true
 - Base: 冷启动客户 0 套 + consume_level=C2 → 用 L/C2 均值, method=cold_start
 - Bad: 冷启动客户被误标为 trimmed（修复前 bug：用替换后的 orders 判断导致冷启动优先于截断丢失）
 
 ## Tests Required
 
 - `tests/test_analytics_service.py`:
-  - TestForecastConsumption: success（用量×单价）/ no_data / trimmed 截断
+  - TestForecastConsumption: 加权移动平均 / 单月保持 / 休眠 0 元 / 冷启动 / 截断 / forecast_months 不截断明细 / no_data
+  - TestGetForecastSummary: active 与 total 分离、实盘月与环比按自然月
+  - TestGetForecastTrend: mixed（当月实盘+未来预测）/ 24 月跨年 / forecast_until / future_only / no_data
   - TestGetDataReadiness: no_data / one_month
-  - TestGetForecastTrend: mixed（7月实盘+其他统一预测）/ no_data
+- `tests/integration/test_forecast_api.py`（真实 PG）：算法口径 233、当月不完整数据排除、active 2/total 3、休眠行、forecast_months 不截断、24 月跨年序列
 - 断言点：forecast_method 优先级、estimated_usage、is_active、口径一致性（trend 未来月 = summary.total_forecast）
 
 ## Wrong vs Correct
@@ -173,7 +179,8 @@ elif original_orders > 0 and capped_orders != orders:
 ## 前端契约（`frontend/src/api/analytics.ts`）
 
 ```typescript
-export interface ConsumptionForecast { ... forecast_method, is_active, estimated_usage, unit_price, forecast_amount ... }
+export interface ConsumptionForecast { ... forecast_method: 'moving_average'|'historical_hold'|'cold_start'|'trimmed'|'dormant', is_active, estimated_usage, unit_price, forecast_amount, row_id? ... }
+// row_id = `${customer_id}-${device_type}`，同客户多设备行的表格 row-key
 export interface ForecastSummary { total_forecast, actual_this_month, month_over_month_change, active_customer_count, total_customer_count, confidence }
 export interface ForecastTrendItem { month, actual: number|null, forecast, is_actual }
 export interface DataReadiness { months_with_data, total_months_target, customer_coverage_pct, confidence, ... }

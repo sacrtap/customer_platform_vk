@@ -15,6 +15,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from freezegun import freeze_time
 
 
 class MockDBSession:
@@ -1691,117 +1692,184 @@ class TestCustomerHealthScoreService:
 
 
 class TestForecastConsumption:
-    """forecast_consumption 预测消费引擎测试"""
+    """forecast_consumption 预测消费引擎测试（加权移动平均）"""
 
-    async def test_forecast_consumption_success(self, analytics_service):
-        """测试预测消费成功：用量×单价"""
+    @staticmethod
+    def _usage_row(cid: int, dev: str, month: str, orders: int) -> MagicMock:
+        row = MagicMock()
+        row.customer_id = cid
+        row.device_type = dev
+        row.month_start = datetime.strptime(month, "%Y-%m").date()
+        row.orders = orders
+        return row
+
+    @staticmethod
+    def _customer_row(
+        cid: int, dev: str, level: str | None, active: bool, name: str | None = None
+    ) -> MagicMock:
+        row = MagicMock()
+        row.customer_id = cid
+        row.customer_name = name or f"客户 {cid}"
+        row.company_id = f"C{cid:03d}"
+        row.device_type = dev
+        row.consume_level = level
+        row.is_active = active
+        return row
+
+    async def test_forecast_weighted_moving_average(self, analytics_service):
+        """3 个月用量按 3:2:1 加权：100/200/300 → 233"""
         service, mock_db = analytics_service
 
-        # 使用 patch 让 _get_latest_usage_month 返回固定日期
-        from unittest.mock import patch as _patch
-
-        with _patch.object(
+        with patch.object(
             service, "_get_latest_usage_month", new=AsyncMock(return_value=date(2026, 7, 1))
         ):
-            # 主查询返回 1 个活跃客户 + 1 个冷启动客户
-            usage_row = MagicMock()
-            usage_row.customer_id = 1
-            usage_row.customer_name = "客户 A"
-            usage_row.company_id = "C001"
-            usage_row.device_type = "L"
-            usage_row.total_orders = 100
-            usage_row.consume_level = "C1"
-            usage_row.is_active = True
-
-            # 冷启动客户（0 用量但有消费等级）
-            cold_row = MagicMock()
-            cold_row.customer_id = 2
-            cold_row.customer_name = "客户 B"
-            cold_row.company_id = "C002"
-            cold_row.device_type = "L"
-            cold_row.total_orders = 0
-            cold_row.consume_level = "C2"
-            cold_row.is_active = False
-
             mock_db.execute.side_effect = [
-                make_mock_execute_result([]),  # get_unit_prices: 空表 → 回退默认值
-                make_mock_execute_result([usage_row, cold_row]),  # 主查询
+                make_mock_execute_result([]),  # get_unit_prices: 空表 → 默认单价
+                make_mock_execute_result(
+                    [
+                        self._usage_row(1, "L", "2026-05", 100),
+                        self._usage_row(1, "L", "2026-06", 200),
+                        self._usage_row(1, "L", "2026-07", 300),
+                    ]
+                ),  # 查询 A：月聚合
+                make_mock_execute_result([self._customer_row(1, "L", "C1", True)]),  # 查询 B：全集
             ]
+            result = await service.forecast_consumption(year=2026)
 
-            # 冷启动中位数查询返回 (L, C1, 50) 和 (L, C2, 30)
-            with _patch.object(
-                service,
-                "_get_median_usage_by_type_and_level",
-                new=AsyncMock(return_value={("L", "C1"): 50, ("L", "C2"): 30, "L": 40}),
-            ):
-                # 离群截断：无
-                with _patch.object(
-                    service, "_cap_outlier", new=AsyncMock(side_effect=lambda o, d: o)
-                ):
-                    result = await service.forecast_consumption(year=2026)
+        assert len(result) == 1
+        row = result[0]
+        assert row["estimated_usage"] == 233  # (300*3 + 200*2 + 100*1) / 6
+        assert row["forecast_method"] == "moving_average"
+        assert row["forecast_amount"] == round(233 * 14.5, 2)
+        assert row["is_active"] is True
 
-        # 客户 A: 100 * 14.5 = 1450
-        # 客户 B: 0 用量，冷启动 C2=30，但 is_active=False
-        assert len(result) == 2
-        a = next(r for r in result if r["customer_id"] == 1)
-        assert a["forecast_amount"] == 1450.0
-        assert a["forecast_method"] == "historical_hold"
-        assert a["is_active"] is True
+    async def test_forecast_single_month_hold(self, analytics_service):
+        """只有 1 个月数据 → 保持该月用量"""
+        service, mock_db = analytics_service
 
-        b = next(r for r in result if r["customer_id"] == 2)
-        assert b["forecast_method"] == "cold_start"
-        assert b["is_active"] is False
-        # 冷启动：L+C2=30 套 * 14.5 = 435
-        assert b["forecast_amount"] == 435.0
+        with patch.object(
+            service, "_get_latest_usage_month", new=AsyncMock(return_value=date(2026, 7, 1))
+        ):
+            mock_db.execute.side_effect = [
+                make_mock_execute_result([]),
+                make_mock_execute_result([self._usage_row(1, "L", "2026-07", 100)]),
+                make_mock_execute_result([self._customer_row(1, "L", "C1", True)]),
+            ]
+            result = await service.forecast_consumption(year=2026)
+
+        assert result[0]["estimated_usage"] == 100
+        assert result[0]["forecast_method"] == "historical_hold"
+
+    async def test_forecast_dormant_customer_kept_with_zero(self, analytics_service):
+        """休眠客户保留明细行，预测金额 0"""
+        service, mock_db = analytics_service
+
+        with patch.object(
+            service, "_get_latest_usage_month", new=AsyncMock(return_value=date(2026, 7, 1))
+        ):
+            mock_db.execute.side_effect = [
+                make_mock_execute_result([]),
+                make_mock_execute_result([]),  # 窗口内无任何月用量
+                make_mock_execute_result([self._customer_row(2, "L", "C2", False)]),
+            ]
+            result = await service.forecast_consumption(year=2026)
+
+        assert len(result) == 1
+        assert result[0]["is_active"] is False
+        assert result[0]["estimated_usage"] == 0
+        assert result[0]["forecast_amount"] == 0.0
+        assert result[0]["forecast_method"] == "dormant"
+
+    async def test_forecast_cold_start_uses_monthly_average(self, analytics_service):
+        """活跃客户该设备零用量 → 同类型+等级月均冷启动"""
+        service, mock_db = analytics_service
+
+        with patch.object(
+            service, "_get_latest_usage_month", new=AsyncMock(return_value=date(2026, 7, 1))
+        ):
+            mock_db.execute.side_effect = [
+                make_mock_execute_result([]),
+                make_mock_execute_result(
+                    [
+                        self._usage_row(9, "L", "2026-05", 100),
+                        self._usage_row(9, "L", "2026-06", 200),
+                        self._usage_row(3, "N", "2026-07", 50),
+                    ]
+                ),
+                make_mock_execute_result(
+                    [
+                        self._customer_row(9, "L", "C1", True),
+                        self._customer_row(3, "L", "C1", True),
+                        self._customer_row(3, "N", "C1", True),
+                    ]
+                ),
+            ]
+            result = await service.forecast_consumption(year=2026)
+
+        cold = next(r for r in result if r["customer_id"] == 3 and r["device_type"] == "L")
+        assert cold["estimated_usage"] == 150  # (100 + 200) / 2 月均
+        assert cold["forecast_method"] == "cold_start"
+
+    async def test_forecast_trimmed_by_monthly_median_cap(self, analytics_service):
+        """离群按 3×月总量中位数截断：10000 → 600"""
+        service, mock_db = analytics_service
+
+        with patch.object(
+            service, "_get_latest_usage_month", new=AsyncMock(return_value=date(2026, 7, 1))
+        ):
+            mock_db.execute.side_effect = [
+                make_mock_execute_result([]),
+                make_mock_execute_result(
+                    [
+                        self._usage_row(1, "L", "2026-07", 10000),
+                        self._usage_row(2, "L", "2026-07", 100),
+                        self._usage_row(3, "L", "2026-07", 200),
+                    ]
+                ),
+                make_mock_execute_result(
+                    [
+                        self._customer_row(1, "L", "C1", True),
+                        self._customer_row(2, "L", "C1", True),
+                        self._customer_row(3, "L", "C1", True),
+                    ]
+                ),
+            ]
+            result = await service.forecast_consumption(year=2026)
+
+        trimmed = next(r for r in result if r["customer_id"] == 1)
+        assert trimmed["estimated_usage"] == 600  # median(100, 200, 10000)=200 → cap 600
+        assert trimmed["forecast_method"] == "trimmed"
+
+    async def test_forecast_months_does_not_truncate_rows(self, analytics_service):
+        """forecast_months 不再截断明细行数"""
+        service, mock_db = analytics_service
+
+        usage_rows = [self._usage_row(cid, "L", "2026-07", 10) for cid in range(1, 16)]
+        customer_rows = [self._customer_row(cid, "L", "C1", True) for cid in range(1, 16)]
+
+        with patch.object(
+            service, "_get_latest_usage_month", new=AsyncMock(return_value=date(2026, 7, 1))
+        ):
+            mock_db.execute.side_effect = [
+                make_mock_execute_result([]),
+                make_mock_execute_result(usage_rows),
+                make_mock_execute_result(customer_rows),
+            ]
+            result = await service.forecast_consumption(year=2026, forecast_months=3)
+
+        assert len(result) == 15
 
     async def test_forecast_consumption_no_data(self, analytics_service):
         """测试无数据时返回空"""
         service, mock_db = analytics_service
 
-        from unittest.mock import patch as _patch
-
-        # get_unit_prices: 空表 → 回退默认值
         mock_db.execute.side_effect = [
-            make_mock_execute_result([]),
+            make_mock_execute_result([]),  # get_unit_prices: 空表 → 回退默认值
         ]
-        with _patch.object(service, "_get_latest_usage_month", new=AsyncMock(return_value=None)):
+        with patch.object(service, "_get_latest_usage_month", new=AsyncMock(return_value=None)):
             result = await service.forecast_consumption(year=2026)
 
         assert result == []
-
-    async def test_forecast_consumption_trimmed(self, analytics_service):
-        """测试离群截断标记 trimmed"""
-        service, mock_db = analytics_service
-
-        from unittest.mock import patch as _patch
-
-        usage_row = MagicMock()
-        usage_row.customer_id = 1
-        usage_row.customer_name = "客户 A"
-        usage_row.company_id = "C001"
-        usage_row.device_type = "L"
-        usage_row.total_orders = 500
-        usage_row.consume_level = "C1"
-        usage_row.is_active = True
-
-        with _patch.object(
-            service, "_get_latest_usage_month", new=AsyncMock(return_value=date(2026, 7, 1))
-        ):
-            mock_db.execute.side_effect = [
-                make_mock_execute_result([]),  # get_unit_prices: 空表 → 回退默认值
-                make_mock_execute_result([usage_row]),
-            ]
-            with _patch.object(
-                service, "_get_median_usage_by_type_and_level", new=AsyncMock(return_value={})
-            ):
-                # 离群：500 截断到 300
-                with _patch.object(service, "_cap_outlier", new=AsyncMock(return_value=300)):
-                    result = await service.forecast_consumption(year=2026)
-
-        assert len(result) == 1
-        assert result[0]["forecast_method"] == "trimmed"
-        assert result[0]["estimated_usage"] == 300
-        assert result[0]["forecast_amount"] == 300 * 14.5
 
 
 class TestGetDataReadiness:
@@ -1850,20 +1918,47 @@ class TestGetDataReadiness:
         assert result_val["confidence"] == "low"
 
 
+class TestGetForecastSummary:
+    """get_forecast_summary 汇总口径测试"""
+
+    async def test_summary_counts_and_mom(self, analytics_service):
+        """active/total 分离；实盘与环比按自然月"""
+        service, mock_db = analytics_service
+
+        forecasts = [
+            {"customer_id": 1, "is_active": True, "forecast_amount": 100.0},
+            {"customer_id": 2, "is_active": True, "forecast_amount": 50.0},
+            {"customer_id": 3, "is_active": False, "forecast_amount": 0.0},
+        ]
+        with patch.object(service, "forecast_consumption", new=AsyncMock(return_value=forecasts)):
+            mock_db.execute.side_effect = [
+                make_mock_execute_result([], scalar_value=200.0),  # 本月实盘
+                make_mock_execute_result([], scalar_value=100.0),  # 上月实盘
+                make_mock_execute_result([], scalar_value=3),  # 置信度月份数
+            ]
+            result = await service.get_forecast_summary(year=2026)
+
+        assert result["active_customer_count"] == 2
+        assert result["total_customer_count"] == 3
+        assert result["total_forecast"] == 150.0
+        assert result["actual_this_month"] == 200.0
+        assert result["month_over_month_change"] == 100.0
+        assert result["confidence"] == "medium"
+
+
 class TestGetForecastTrend:
     """get_forecast_trend 预测趋势测试"""
 
     async def test_get_forecast_trend_mixed(self, analytics_service):
-        """测试混合：7 月有实际数据，其他月用统一预测值"""
+        """过去月一律实盘（无数据为 0），当月部分实盘，未来月纯预测"""
         service, mock_db = analytics_service
 
-        from unittest.mock import patch as _patch
-
-        # mock _estimate_future_consumption 返回固定预测值
-        with _patch.object(
-            service, "_estimate_future_consumption", new=AsyncMock(return_value=85874.0)
+        with (
+            freeze_time("2026-08-15 04:00:00"),
+            patch.object(
+                service, "_estimate_future_consumption", new=AsyncMock(return_value=85874.0)
+            ),
         ):
-            # 12 个月的 actual 查询：7 月返回 80042.5，其他月 0
             side_effects = []
             for m in range(1, 13):
                 val = 80042.5 if m == 7 else 0
@@ -1878,25 +1973,77 @@ class TestGetForecastTrend:
         assert july["is_actual"] is True
         assert july["forecast"] == 80042.5
 
-        # 8 月无实际数据 → 用统一预测值
+        # 过去月无数据 → 实盘 0，不画未来预测值
+        jan = next(x for x in result if x["month"] == "2026-01")
+        assert jan["is_actual"] is True
+        assert jan["forecast"] == 0.0
+        assert jan["actual"] is None
+
+        # 当月（8 月）为预测柱
         aug = next(x for x in result if x["month"] == "2026-08")
-        assert aug["actual"] is None
         assert aug["is_actual"] is False
         assert aug["forecast"] == 85874.0
 
-        # 1 月也无数据
-        jan = next(x for x in result if x["month"] == "2026-01")
-        assert jan["is_actual"] is False
-        assert jan["forecast"] == 85874.0
+        sep = next(x for x in result if x["month"] == "2026-09")
+        assert sep["is_actual"] is False
+        assert sep["forecast"] == 85874.0
 
-    async def test_get_forecast_trend_no_data(self, analytics_service):
-        """测试无数据时全为预测"""
+    async def test_get_forecast_trend_cross_year_24_months(self, analytics_service):
+        """24 个预测月从当前月起算，序列可跨年"""
         service, mock_db = analytics_service
 
-        from unittest.mock import patch as _patch
+        with (
+            freeze_time("2026-08-15 04:00:00"),
+            patch.object(service, "_estimate_future_consumption", new=AsyncMock(return_value=1.0)),
+        ):
+            mock_db.execute.side_effect = [
+                make_mock_execute_result([], scalar_value=0) for _ in range(31)
+            ]
+            result = await service.get_forecast_trend(year=2026, forecast_months=24)
 
-        with _patch.object(
-            service, "_estimate_future_consumption", new=AsyncMock(return_value=0.0)
+        assert len(result) == 31  # 2026-01 .. 2028-07
+        assert result[0]["month"] == "2026-01"
+        assert result[-1]["month"] == "2028-07"
+
+    async def test_get_forecast_trend_until_cross_year(self, analytics_service):
+        """forecast_until 可跨年指定终点"""
+        service, mock_db = analytics_service
+
+        with (
+            freeze_time("2026-08-15 04:00:00"),
+            patch.object(service, "_estimate_future_consumption", new=AsyncMock(return_value=1.0)),
+        ):
+            mock_db.execute.side_effect = [
+                make_mock_execute_result([], scalar_value=0) for _ in range(15)
+            ]
+            result = await service.get_forecast_trend(year=2026, forecast_until="2027-03")
+
+        assert len(result) == 15  # 2026-01 .. 2027-03
+        assert result[-1]["month"] == "2027-03"
+
+    async def test_get_forecast_trend_future_only(self, analytics_service):
+        """future_only 从当前 CST 月起"""
+        service, mock_db = analytics_service
+
+        with (
+            freeze_time("2026-08-15 04:00:00"),
+            patch.object(service, "_estimate_future_consumption", new=AsyncMock(return_value=1.0)),
+        ):
+            mock_db.execute.side_effect = [
+                make_mock_execute_result([], scalar_value=0) for _ in range(5)
+            ]
+            result = await service.get_forecast_trend(year=2026, apply_to="future_only")
+
+        assert len(result) == 5
+        assert result[0]["month"] == "2026-08"
+
+    async def test_get_forecast_trend_no_data(self, analytics_service):
+        """无数据：过去月实盘 0，未来月预测 0"""
+        service, mock_db = analytics_service
+
+        with (
+            freeze_time("2026-08-15 04:00:00"),
+            patch.object(service, "_estimate_future_consumption", new=AsyncMock(return_value=0.0)),
         ):
             side_effects = [make_mock_execute_result([], scalar_value=0) for _ in range(12)]
             mock_db.execute.side_effect = side_effects
@@ -1904,5 +2051,6 @@ class TestGetForecastTrend:
             result = await service.get_forecast_trend(year=2026)
 
         assert len(result) == 12
-        assert all(x["is_actual"] is False for x in result)
         assert all(x["forecast"] == 0.0 for x in result)
+        past = [x for x in result if x["month"] < "2026-08"]
+        assert all(x["is_actual"] is True for x in past)

@@ -157,7 +157,8 @@
         </div>
         <p class="progress-text">正在基于新参数重新计算预测值...</p>
         <div class="progress-bar">
-          <a-progress :percent="progressPercent" :status="progressStatus" :animation="true" />
+          <!-- Arco 2.x line progress 的 percent 按 0-1 比例渲染（内部再乘 100） -->
+          <a-progress :percent="progressPercent / 100" :status="progressStatus" :animation="true" />
         </div>
         <p class="progress-hint">
           <template v-if="progressPercent < 30">正在加载单价配置...</template>
@@ -196,7 +197,7 @@
           }}<span class="stat-sub">/{{ summary.total_customer_count }}</span>
         </div>
         <div class="stat-trend">
-          <span class="trend-label">活跃客户预测数</span>
+          <span class="trend-label">活跃客户 / 有历史客户</span>
         </div>
       </div>
       <div class="stat-card">
@@ -256,7 +257,7 @@
         :columns="columns"
         :data="forecastList as unknown as Record<string, unknown>[]"
         :loading="loading"
-        row-key="customer_id"
+        row-key="row_id"
         :pagination="pagination"
         :scroll="{ x: 840 }"
         :storage-key="STORAGE_KEY"
@@ -366,7 +367,7 @@ const showConfigModal = ref(false)
 const showProgressModal = ref(false)
 const configModalLoading = ref(false)
 const progressPercent = ref(0)
-const progressStatus = ref<'active' | 'success'>('active')
+const progressStatus = ref<'normal' | 'success'>('normal')
 
 // 价格配置（深拷贝备份用于取消还原）
 const priceConfig = ref<UnitPriceItem[]>([])
@@ -413,7 +414,7 @@ const handleConfigCancel = () => {
 // 模拟进度动画
 const runProgressSimulation = async () => {
   progressPercent.value = 0
-  progressStatus.value = 'active'
+  progressStatus.value = 'normal'
   const stages = [
     { to: 25, duration: 600 },
     { to: 50, duration: 1000 },
@@ -442,7 +443,7 @@ const handleSavePrices = async () => {
     showConfigModal.value = false
     showProgressModal.value = true
     progressPercent.value = 0
-    progressStatus.value = 'active'
+    progressStatus.value = 'normal'
 
     // 并行执行：更新价格 + 进度模拟
     await Promise.all([updatePriceConfig(prices), runProgressSimulation()])
@@ -494,7 +495,7 @@ const columns: DataTableColumn[] = [
   },
   {
     key: 'estimated_usage',
-    title: '估算用量',
+    title: '估算月用量',
     dataIndex: 'estimated_usage',
     width: 76,
     defaultVisible: true,
@@ -546,8 +547,10 @@ const confidenceLabel = (c: string) => {
 const methodLabel = (m: string) => {
   const map: Record<string, string> = {
     historical_hold: '历史保持',
+    moving_average: '移动平均',
     cold_start: '冷启动',
     trimmed: '截断修正',
+    dormant: '休眠',
   }
   return map[m] || m
 }
@@ -602,7 +605,11 @@ const loadForecastData = async () => {
   })
 
   const responseData = res.data || { forecasts: [], summary: null }
-  forecastList.value = responseData.forecasts || []
+  // 同客户多设备行：合成唯一 row_id，避免表格 row-key 重复
+  forecastList.value = (responseData.forecasts || []).map((f) => ({
+    ...f,
+    row_id: `${f.customer_id}-${f.device_type}`,
+  }))
   pagination.total = forecastList.value.length
 
   const s = responseData.summary
@@ -658,8 +665,10 @@ const initForecastChart = () => {
 
   forecastChart = echarts.init(forecastChartRef.value)
 
-  // 根据后端返回的数据动态生成月份标签
+  // 根据后端返回的数据动态生成月份标签；跨年时保留年份避免重复
+  const multiYear = new Set(trendData.value.map((item) => item.month.split('-')[0])).size > 1
   const months = trendData.value.map((item) => {
+    if (multiYear) return item.month
     const month = parseInt(item.month.split('-')[1])
     return `${month}月`
   })
@@ -1102,6 +1111,16 @@ onUnmounted(() => {
 .method-trimmed {
   background: #fce7f3;
   color: #9d174d;
+}
+
+.method-moving_average {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.method-dormant {
+  background: #f1f5f9;
+  color: #64748b;
 }
 
 /* 活跃标记 */

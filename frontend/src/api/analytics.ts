@@ -289,9 +289,10 @@ export interface ConsumptionForecast {
   estimated_usage: number
   unit_price: number
   forecast_amount: number
-  forecast_method: 'historical_hold' | 'cold_start' | 'trimmed'
+  forecast_method: 'historical_hold' | 'moving_average' | 'cold_start' | 'trimmed' | 'dormant'
   is_active: boolean
   consume_level: string
+  row_id?: string
 }
 
 export interface ForecastSummary {

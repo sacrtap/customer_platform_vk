@@ -1,7 +1,7 @@
 <template>
   <div class="progress-view">
     <a-progress
-      :percent="Math.round(progress.percentage * 100)"
+      :percent="Math.round(progress.percentage * 100) / 100"
       :status="progressStatus"
       :stroke-width="20"
       style="width: 100%"

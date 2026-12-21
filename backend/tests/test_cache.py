@@ -65,8 +65,9 @@ class TestCacheServiceInit:
             "analytics_prediction": 300,  # 5 分钟
             "analytics_prediction_forecast": 1800,  # 30 分钟
             "billing_consumption": 300,  # 5 分钟
-            "default": 300,  # 5 分钟
             "system_updates": 600,  # 10 分钟
+            "crm_token": 1800,  # 30 分钟（CRM 开放 API token 的本地缓存寿命）
+            "default": 300,  # 5 分钟
         }
 
     def test_ttl_for_unknown_prefix_falls_back_to_default(self, cache_service: CacheService):
