@@ -493,6 +493,54 @@ span 右边界越过客户列左边界——表现为「结算单号压住客户
 所属单元格、不越过「创建时间」列表头左边界、不折行；用表头文本定位列，
 不依赖 td 索引）。
 
+### 操作列宽度按内容自适应：`scroll.x: 'max-content'` + 列不设 `width`
+
+[来源: 2026-12-21 — 结算单管理页操作列固定 174px，「客户确认 / 回退 / 取消」三按钮
+被挤成两行（「取消」换行）]
+
+**触发条件**：操作列的按钮**数量与文案随行状态变化**（草稿 = 提交/取消/删除，
+待运营确认 = 运营确认/回退/取消……）。写死 `width` 只能对准某一种组合，任何一种
+组合超宽就折行——而折行在 `table-layout: fixed` 下不会报错、不会 ellipsis，只是视觉崩坏。
+
+**做法**（本项目已验证，`Invoices.vue`）：
+
+```ts
+// 操作列不设 width
+{ key: 'action', title: '操作', slotName: 'action', fixed: 'right' as const }
+```
+```vue
+<DataTable :scroll="{ x: 'max-content' }" ...>
+```
+
+**机制**：`DataTable.vue` 的 `scroll` 类型已允许 `string`（Arco 原生支持）。
+`max-content` 让表头/内容 `width` 按内容计算，`table-layout: fixed` 下：
+
+- 有 `width` 的列（其余数据列）由 `table-col-group.js` 写成 `width = min-width = max-width`
+  三重固定，**不受影响**，列宽与固定 `scroll.x` 时一致；
+- 无 `width` 的操作列按内容 max-content 撑开；
+- `fixed: 'right'` 的 sticky 定位仍正确（实测 `td.right === 容器 right`，无缝隙/重叠）。
+
+**实测（1440 视口，12 行数据）**：
+
+| 指标 | 修复前 `x: 1722` + `width: 174` | 修复后 `x: 'max-content'` + 无 width |
+|---|---|---|
+| 操作列实宽 | 175 | 194 |
+| 按钮内容宽 | 170（客户确认 70 + 回退 46 + 取消 46 + 2×4 间距） | 170 |
+| 折行行数 | 12 / 12 | 0 / 12 |
+| 其余列 th 宽度 | 214/180/90/132/190/104/76/110/108/136/158 | 同左（仅“最终结算金额”被浏览器分摊 +10，无害） |
+
+**取舍**：
+
+- 内容宽度随页内最宽行变化 → 列宽/总宽会**轻微跳动**（翻页后按钮组合不同时）。
+  要求宽度绝对稳定（避免横滚位置抖动）时，改用固定值 = **全部状态最长组合**取最大值
+  （VR 结算单页 `width: 220` 即此路数），并把该组合写进注释。
+- `scroll.x: 'max-content'` 时表格总宽由内容决定，不再有「`scroll.x` 略大于容器宽度」
+  的拉伸问题；但也**不要**在同页混用数字与 max-content 的心智模型。
+
+**验证方法（无 E2E 也能查）**：读操作列每个 `td` 内 `button` 的
+`getBoundingClientRect().top` 去重数，`> 1` 即折行；同时断言
+`td.right === 容器.getBoundingClientRect().right` 确认固定列贴边。
+
 ### ellipsis + tooltip 对 slot 渲染内容同样生效
 
 `columnDefs` 加 `ellipsis: true, tooltip: true` 后，`tableColumns` 必须把两个字段
