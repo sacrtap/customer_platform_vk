@@ -322,6 +322,26 @@ seed 新增的权限不会让测试失败，所以漂移无声通过。
 
 ---
 
+### 陷阱：新增/修改缓存前缀只改 `_ttl_config`，快照测试不同步 → 单测红
+
+[来源: 2026-12-21 — CRM 开放 API token 缓存 `crm_token: 1800`]
+
+**症状**：`tests/test_cache.py::test_init_default_ttl_config` 持续失败，报
+`Left contains 1 more item: {'crm_token': 1800}`，与当次改动无关。
+
+**根因**：`app/cache/base.py::CacheService._ttl_config` 用**全量快照式**断言
+（`assert cache_service._ttl_config == {...}`），新增/调整任何前缀都会让该测试失败；
+引入新前缀的提交（22e76de）只改了实现，没有同步测试期望，失败一直静默留在主干。
+
+**修复**：测试期望字典补 `"crm_token": 1800,  # 30 分钟（CRM 开放 API token 的本地缓存寿命）`。
+
+**预防 checklist：新增/修改缓存前缀或 TTL 时**
+- [ ] `tests/test_cache.py::test_init_default_ttl_config` 的期望字典同步增/改一行（含注释）
+- [ ] 若前缀有专属 `invalidate_*()` 或读写封装：补一条读写/失效用例
+- [ ] 跑 `pytest tests/test_cache.py`——0.6 秒的全量快照测试是成本最低的配置漂移探针
+
+---
+
 ## Forbidden Patterns
 
 - ❌ **Creating DB sessions manually in routes** — always use `request.ctx.db_session`

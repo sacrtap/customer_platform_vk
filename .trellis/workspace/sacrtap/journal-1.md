@@ -1439,3 +1439,27 @@ CRM回款列表关联crm_customers返回owner_name，前端在CRM客户列后新
 ### Status
 
 [OK] **Completed**
+
+
+## Session 58: 预测消费 v2-v4.1：金额优先、口径校准、季节因子与规则抽屉；方案归档 docs/specs
+<!-- trellis-session: v=2 fp=c98649454af489de -->
+
+**Date**: 2026-12-21
+**Task**: 预测消费 v2-v4.1：金额优先、口径校准、季节因子与规则抽屉；方案归档 docs/specs
+**Branch**: `feat/consumption-forecast-logic`
+
+### Summary
+
+完成预测消费四轮迭代：v1 加权移动平均与覆盖口径修复；v2 金额优先+结算兜底；v3 正式账号宇宙/真实不削顶/当月地板；v4 季节因子≥6用量月统一用量×单价口径、日历月键、明细随所选月、base 三级回退；v4.1 规则说明抽屉。4 份根目录方案核实后归档 docs/specs（含取代说明）。单测+集成+ruff+vue-tsc+eslint 全绿，dev 实测 12 月≈767,872；提交 9c87844 推送并建 PR #155。归档 logic/amount 两任务。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `74ff849` | feat(analytics): 预测消费改为近 3 月加权移动平均并修正活跃/覆盖口径 |
+| `85da22d` | docs: 补充预测消费优化方案与代码探索说明 |
+| `9c87844` | feat(analytics): 预测消费金额优先引擎、口径校准、季节因子与规则说明抽屉 |
+
+### Status
+
+[OK] **Completed**

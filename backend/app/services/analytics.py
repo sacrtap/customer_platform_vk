@@ -24,10 +24,14 @@ from ..models.daily_consumption import DailyConsumption
 from ..models.forecast_config import ForecastUnitPrice
 from ..models.industry_type import IndustryType
 from ..models.users import User
+from ..models.vr_settlement import VrSettlement
 from ..utils.tiers import TierFormatError, normalize_tiers
 from ..utils.timezone import cst_now, cst_today
 
 logger = logging.getLogger(__name__)
+
+# 季节 profile 窗口内最少有用量月数：低于此均值噪声过大，不生成季节因子
+MIN_SEASONAL_MONTHS = 6
 
 
 class AnalyticsService:
@@ -1663,74 +1667,227 @@ class AnalyticsService:
         forecast_until: Optional[str] = None,
         mine_user_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        """预测消费（MVP 版）
+        """预测消费：金额优先的月消费预测明细
 
-        基于历史用量（order_count）和单价矩阵估算未来月份消费。
-        渐进式算法：数据不足时用最近月份保持，数据积累后自动升级。
+        仅统计正式账号（与客户管理/余额页口径一致）。
+        明细金额 = 所选月（未选=当前 CST 月）的整月预测：
+        - 基准 = 最近 3 个完整月的客户×设备月金额（total_cost）3:2:1 加权平均；
+          缺金额月（total_cost=0）用「单价参数 × order_count」补该月金额；
+          窗口无该设备用量时回退自身近 12 月（补齐口径），仍无才 peers 冷启动；
+        - 近 12 月窗口 ≥6 个有用量月时，按「该日历月用量×单价 / 窗口月均」季节因子调整
+          （clamp 0.5~2，日历月键，单价在比值中约掉）；
+        - 从无消费记录但有结算单的客户，用近 3 月结算净额加权平均兜底
+          （device_type="结算"）；
+        - 休眠客户保留明细行、预测金额 0；
+        - 截断只作用于估算行：真实锚定行不削顶，纯估算/冷启动行按
+          3×P95（同设备真实月金额）截断。
 
+        forecast_months / forecast_until 只影响趋势接口，不影响明细行数。
         mine_user_id: 数据可见性约束（服务端强制）。
+        """
+        from ..utils.timezone import cst_today
 
-        Args:
-            year: 目标年份
-            month: 目标月份（None=全年）
-            customer_id: 按客户筛选
-            keyword: 按名称搜索
-            device_type: 按设备类型筛选
-            apply_to: 'all' 更新历史及后续 / 'future_only' 仅后续月份
-            forecast_months: 预测月份数（1-24）
-            forecast_until: 截止月份 YYYY-MM
+        models = await self._build_forecast_models(
+            customer_id=customer_id,
+            keyword=keyword,
+            device_type=device_type,
+            mine_user_id=mine_user_id,
+        )
 
-        Returns:
-            预测明细列表，含估算用量、单价、预测金额、方法标注、活跃标记
+        target_month = month if month is not None else cst_today().month
+        forecasts = []
+        for model in models:
+            factor = model["seasonal"].get(target_month, 1.0)
+            forecasts.append(
+                {
+                    "customer_id": model["customer_id"],
+                    "company_id": model["company_id"],
+                    "customer_name": model["customer_name"],
+                    "device_type": model["device_type"],
+                    "estimated_usage": model["estimated_usage"],
+                    "unit_price": model["unit_price"],
+                    "forecast_amount": round(model["base_amount"] * factor, 2),
+                    "forecast_method": model["forecast_method"],
+                    "is_active": model["is_active"],
+                    "consume_level": model["consume_level"] or "",
+                    "seasonal_factor": round(factor, 2),
+                }
+            )
+
+        forecasts.sort(key=lambda x: x["forecast_amount"], reverse=True)
+        return forecasts
+
+    async def _build_forecast_models(
+        self,
+        customer_id: Optional[int] = None,
+        keyword: Optional[str] = None,
+        device_type: Optional[str] = None,
+        mine_user_id: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """构建客户×设备预测模型（金额优先，缺金额月用单价补）
+
+        - 宇宙：仅正式账号；结算兜底同样仅正式账号；
+        - 基准 = 最近 3 个完整 CST 月的客户×设备月金额（total_cost，缺金额月用
+          order_count×单价补）3:2:1 加权平均；
+        - 季节：近 12 月窗口 ≥6 个有用量月时，生成「日历月用量×单价/窗口月均」因子（日历月键）；
+        - 结算兜底：从无消费记录但有结算单的客户，用近 3 月结算净额加权平均；
+        - 休眠客户保留模型（金额 0）；
+        - 截断：真实锚定行不削顶；纯估算行与冷启动行按 3×P95（同设备真实月金额）
+          截断，设备无真实月时回退 3×P95（同设备估算月金额）。
         """
         from calendar import monthrange
+        from datetime import datetime as dt
+
+        from dateutil.relativedelta import relativedelta
+
+        from ..utils.timezone import CST, UTC
 
         unit_prices = await self.get_unit_prices()
 
-        # 1. 获取最新完整月作为用量基线（MVP 预测基于最新月保持）
-        latest_month = await self._get_latest_usage_month()
-        if not latest_month:
-            return []
+        # 1. 锚点 = 最新完整 CST 月；消费表全空时回退上一完整月（结算兜底仍有窗口）
+        anchor = await self._get_latest_usage_month()
+        if not anchor:
+            anchor = cst_today().replace(day=1) - relativedelta(months=1)
 
-        latest_start = date(latest_month.year, latest_month.month, 1)
-        latest_end = date(
-            latest_month.year,
-            latest_month.month,
-            monthrange(latest_month.year, latest_month.month)[1],
+        # 2. 窗口 = anchor 及前 2 个完整月，CST 业务月边界
+        first = anchor - relativedelta(months=2)
+        window_start = dt(first.year, first.month, 1, tzinfo=CST).astimezone(UTC)
+        last_day = monthrange(anchor.year, anchor.month)[1]
+        window_end = dt(anchor.year, anchor.month, last_day, 23, 59, 59, tzinfo=CST).astimezone(UTC)
+
+        # 3. 查询 A：客户×设备×CST 月的用量与金额聚合（月桶不依赖会话时区）
+        cst_month = func.date_trunc(
+            "month", DailyConsumption.consumption_date.op("AT TIME ZONE")("Asia/Shanghai")
         )
-
-        # 3. 查询最新完整月的客户×设备用量
-        usage_subq = (
+        usage_stmt = (
             select(
-                DailyConsumption.customer_id.label("customer_id"),
-                DailyConsumption.device_type.label("device_type"),
-                func.coalesce(func.sum(DailyConsumption.order_count), 0).label("total_orders"),
+                DailyConsumption.customer_id,
+                DailyConsumption.device_type,
+                cst_month.label("month_start"),
+                func.coalesce(func.sum(DailyConsumption.order_count), 0).label("orders"),
+                func.coalesce(func.sum(DailyConsumption.total_cost), 0).label("cost"),
             )
             .where(
-                DailyConsumption.consumption_date >= latest_start,
-                DailyConsumption.consumption_date <= latest_end,
+                DailyConsumption.consumption_date >= window_start,
+                DailyConsumption.consumption_date <= window_end,
             )
-            .group_by(DailyConsumption.customer_id, DailyConsumption.device_type)
-            .subquery()
+            .group_by(DailyConsumption.customer_id, DailyConsumption.device_type, cst_month)
         )
+        usage_rows = (await self.db.execute(usage_stmt)).all()
 
-        # 4. 查询活跃度（最近 3 个月有消费记录）
-        from dateutil.relativedelta import relativedelta
+        # 4. 查询 C：近 12 个完整月的客户×设备×月用量（统一补齐口径）
+        ly_first = anchor - relativedelta(months=11)
+        ly_start = dt(ly_first.year, ly_first.month, 1, tzinfo=CST).astimezone(UTC)
+        ly_stmt = (
+            select(
+                DailyConsumption.customer_id,
+                DailyConsumption.device_type,
+                cst_month.label("month_start"),
+                func.coalesce(func.sum(DailyConsumption.order_count), 0).label("orders"),
+            )
+            .where(
+                DailyConsumption.consumption_date >= ly_start,
+                DailyConsumption.consumption_date <= window_end,
+            )
+            .group_by(DailyConsumption.customer_id, DailyConsumption.device_type, cst_month)
+        )
+        pair_12m: Dict[tuple, Dict[int, float]] = {}
+        avail_by_cid: Dict[int, Dict[int, float]] = {}
+        for row in (await self.db.execute(ly_stmt)).all():
+            filled = int(row.orders or 0) * unit_prices.get(row.device_type, 10.0)
+            if filled <= 0:
+                continue
+            cal = self._cst_date(row.month_start).month
+            pair = (row.customer_id, row.device_type)
+            bucket = pair_12m.setdefault(pair, {})
+            bucket[cal] = bucket.get(cal, 0.0) + filled
+            avail = avail_by_cid.setdefault(row.customer_id, {})
+            avail[cal] = avail.get(cal, 0.0) + filled
 
-        active_start = latest_start - relativedelta(months=2)
+        # 季节因子：日历月键；分子分母同口径补齐，单价约掉 → 纯用量季节性
+        seasonal_by_cid: Dict[int, Dict[int, float]] = {}
+        for cid, months in avail_by_cid.items():
+            if len(months) < MIN_SEASONAL_MONTHS:
+                continue
+            avg = sum(months.values()) / len(months)
+            seasonal_by_cid[cid] = {
+                cal: min(2.0, max(0.5, amount / avg)) for cal, amount in months.items()
+            }
 
-        # 活跃客户子查询
+        # 5. 查询 D：结算兜底（仅从无消费记录的客户，窗口内净额，按月摊薄）
+        settle_buckets: Dict[int, Dict[int, float]] = {}
+        settle_meta: Dict[int, Dict[str, Any]] = {}
+        if not device_type:
+            consumption_cids = select(DailyConsumption.customer_id).distinct()
+            for settle_model in (Invoice, VrSettlement):
+                stmt_d = (
+                    select(
+                        settle_model.customer_id,
+                        Customer.name.label("customer_name"),
+                        Customer.company_id,
+                        settle_model.period_start,
+                        settle_model.period_end,
+                        (
+                            settle_model.total_amount
+                            - func.coalesce(settle_model.discount_amount, 0)
+                        ).label("net"),
+                    )
+                    .join(Customer, settle_model.customer_id == Customer.id)
+                    .where(
+                        settle_model.customer_id.isnot(None),
+                        settle_model.customer_id.notin_(consumption_cids),
+                        settle_model.status.in_(["customer_confirmed", "completed"]),
+                        settle_model.period_start >= window_start,
+                        settle_model.period_start <= window_end,
+                        Customer.deleted_at.is_(None),
+                        Customer.account_type == "正式账号",
+                    )
+                )
+                if customer_id:
+                    stmt_d = stmt_d.where(settle_model.customer_id == customer_id)
+                if keyword:
+                    stmt_d = stmt_d.where(Customer.name.ilike(f"%{keyword}%"))
+                if mine_user_id:
+                    stmt_d = stmt_d.where(
+                        or_(
+                            Customer.manager_id == mine_user_id,
+                            Customer.sales_manager_id == mine_user_id,
+                        )
+                    )
+                for row in (await self.db.execute(stmt_d)).all():
+                    net = float(row.net or 0)
+                    if net <= 0:
+                        continue
+                    start_cst = self._cst_date(row.period_start)
+                    end_cst = self._cst_date(row.period_end)
+                    span = (
+                        (end_cst.year * 12 + end_cst.month)
+                        - (start_cst.year * 12 + start_cst.month)
+                        + 1
+                    )
+                    idx = start_cst.year * 12 + start_cst.month - 1
+                    bucket = settle_buckets.setdefault(row.customer_id, {})
+                    bucket[idx] = bucket.get(idx, 0.0) + net / max(1, span)
+                    settle_meta[row.customer_id] = {
+                        "customer_name": row.customer_name,
+                        "company_id": row.company_id,
+                    }
+
+        # 6. 查询 B：历史上有消费的客户×设备全集 + 画像 + 活跃标记
+        #    驱动表取全时全集，休眠客户也能进明细；活跃 = 窗口内用量 > 0
+        pairs_subq = (
+            select(DailyConsumption.customer_id, DailyConsumption.device_type).distinct().subquery()
+        )
         active_subq = (
             select(DailyConsumption.customer_id.label("active_cid"))
             .where(
-                DailyConsumption.consumption_date >= active_start,
-                DailyConsumption.consumption_date <= latest_end,
+                DailyConsumption.consumption_date >= window_start,
+                DailyConsumption.consumption_date <= window_end,
             )
             .group_by(DailyConsumption.customer_id)
+            .having(func.coalesce(func.sum(DailyConsumption.order_count), 0) > 0)
             .subquery()
         )
-
-        # 5. 查询消费等级（冷启动用）
         profile_subq = (
             select(
                 CustomerProfile.customer_id.label("profile_cid"),
@@ -1739,23 +1896,24 @@ class AnalyticsService:
             .where(CustomerProfile.customer_id.isnot(None))
             .subquery()
         )
-
-        # 主查询
         stmt = (
             select(
                 Customer.id.label("customer_id"),
                 Customer.name.label("customer_name"),
                 Customer.company_id,
-                usage_subq.c.device_type,
-                usage_subq.c.total_orders,
+                pairs_subq.c.device_type,
                 profile_subq.c.consume_level,
                 active_subq.c.active_cid.isnot(None).label("is_active"),
             )
-            .select_from(usage_subq)
-            .join(Customer, usage_subq.c.customer_id == Customer.id)
-            .outerjoin(profile_subq, usage_subq.c.customer_id == profile_subq.c.profile_cid)
-            .outerjoin(active_subq, usage_subq.c.customer_id == active_subq.c.active_cid)
-            .where(Customer.deleted_at.is_(None))
+            .select_from(pairs_subq)
+            .join(Customer, pairs_subq.c.customer_id == Customer.id)
+            .outerjoin(profile_subq, pairs_subq.c.customer_id == profile_subq.c.profile_cid)
+            .outerjoin(active_subq, pairs_subq.c.customer_id == active_subq.c.active_cid)
+            .where(
+                Customer.deleted_at.is_(None),
+                # 与客户管理/余额页口径一致：仅正式账号
+                Customer.account_type == "正式账号",
+            )
         )
 
         if customer_id:
@@ -1763,7 +1921,7 @@ class AnalyticsService:
         if keyword:
             stmt = stmt.where(Customer.name.ilike(f"%{keyword}%"))
         if device_type:
-            stmt = stmt.where(usage_subq.c.device_type == device_type)
+            stmt = stmt.where(pairs_subq.c.device_type == device_type)
         if mine_user_id:
             stmt = stmt.where(
                 or_(
@@ -1774,68 +1932,161 @@ class AnalyticsService:
 
         result = (await self.db.execute(stmt)).all()
 
-        # 6. 收集所有设备类型的用量分布（冷启动用）
-        median_usage = await self._get_median_usage_by_type_and_level(device_type)
+        # 7. 组织月金额；真实月金额用于 cap 与冷启动均值，补齐月仅进客户自身基线
+        level_by_cid = {row.customer_id: row.consume_level for row in result}
+        usage: Dict[tuple, Dict[int, float]] = {}
+        real_months: Dict[tuple, Dict[int, float]] = {}
+        real_by_device: Dict[str, List[float]] = {}
+        est_by_device: Dict[str, List[float]] = {}
+        amounts_by_level: Dict[tuple, List[float]] = {}
 
-        # 7. 构建预测结果
-        forecasts = []
+        for row in usage_rows:
+            dev_type = row.device_type
+            price = unit_prices.get(dev_type, 10.0)
+            cost = float(row.cost or 0)
+            orders = int(row.orders or 0)
+            amt = cost if cost > 0 else orders * price
+            if amt <= 0:
+                continue
+            idx = self._month_idx(row.month_start)
+            pair = (row.customer_id, dev_type)
+            usage.setdefault(pair, {})[idx] = amt
+            level = level_by_cid.get(row.customer_id)
+            if cost > 0:
+                real_months.setdefault(pair, {})[idx] = cost
+                real_by_device.setdefault(dev_type, []).append(cost)
+                if level:
+                    amounts_by_level.setdefault((dev_type, level), []).append(cost)
+            else:
+                est_by_device.setdefault(dev_type, []).append(amt)
+
+        # 离群上限用分位数而非中位数：重尾业务下中位数会削掉真实大客户
+        cap_by_device = {
+            dev: 3 * self._percentile(vals, 0.95) for dev, vals in real_by_device.items()
+        }
+        for dev, vals in est_by_device.items():
+            cap_by_device.setdefault(dev, 3 * self._percentile(vals, 0.95))
+        cold_level_avg = {key: sum(vals) / len(vals) for key, vals in amounts_by_level.items()}
+        cold_device_avg = {dev: sum(vals) / len(vals) for dev, vals in real_by_device.items()}
+        est_device_avg = {dev: sum(vals) / len(vals) for dev, vals in est_by_device.items()}
+
+        # 8. 构建模型
+        models: List[Dict[str, Any]] = []
         for row in result:
-            original_orders = int(row.total_orders or 0)
-            orders = original_orders
             dev_type = row.device_type
             consume_level = row.consume_level
             is_active = bool(row.is_active)
-
-            # 7a. 冷启动：如果客户该设备类型有 0 用量，用同类型+同等级中位数
-            used_cold_start = False
-            if orders <= 0 and consume_level:
-                key = (dev_type, consume_level)
-                if key in median_usage:
-                    orders = median_usage[key]
-                    used_cold_start = True
-                elif dev_type in median_usage:
-                    orders = median_usage[dev_type]
-                    used_cold_start = True
-
-            # 7b. 离群截断
-            capped_orders = await self._cap_outlier(orders, dev_type)
-
-            # 7c. 应用单价
             unit_price = unit_prices.get(dev_type, 10.0)
-            forecast_amount = round(capped_orders * unit_price, 2)
+            pair = (row.customer_id, dev_type)
+            # 窗口无该设备用量时回退自身近 12 月（补齐口径），仍无才 peers 冷启动
+            months = usage.get(pair) or pair_12m.get(pair, {})
+            real_anchored = pair in real_months
 
-            # 7d. 方法标注（基于原始用量判断）
-            method = "historical_hold"
-            if used_cold_start:
+            if not is_active:
+                # 休眠客户：保留明细行，不产生预测金额
+                base_amount, method = 0.0, "dormant"
+            elif months:
+                base_amount = self._weighted(months)
+                if len(months) == 1:
+                    method = "amount_hold" if real_anchored else "historical_hold"
+                else:
+                    method = "amount_average" if real_anchored else "moving_average"
+            else:
+                # 活跃但该设备窗口零用量：同类型+等级真实月均冷启动
+                base_amount = (
+                    cold_level_avg.get((dev_type, consume_level))
+                    or cold_device_avg.get(dev_type)
+                    or est_device_avg.get(dev_type, 0.0)
+                )
+                if base_amount <= 0:
+                    continue
                 method = "cold_start"
-            elif original_orders > 0 and capped_orders != orders:
-                method = "trimmed"
 
-            if forecast_amount <= 0:
-                continue
+            # 截断只作用于估算值：真实历史金额是事实，不削顶
+            cap = cap_by_device.get(dev_type)
+            if is_active and not real_anchored and cap and base_amount > cap:
+                base_amount = round(cap, 2)
+                if method != "cold_start":
+                    method = "trimmed"
 
-            forecasts.append(
+            base_amount = round(base_amount, 2)
+            models.append(
                 {
                     "customer_id": row.customer_id,
                     "company_id": row.company_id,
                     "customer_name": row.customer_name,
                     "device_type": dev_type,
-                    "estimated_usage": capped_orders,
-                    "unit_price": unit_price,
-                    "forecast_amount": forecast_amount,
-                    "forecast_method": method,
-                    "is_active": is_active,
                     "consume_level": consume_level or "",
+                    "is_active": is_active,
+                    "base_amount": base_amount,
+                    "estimated_usage": (
+                        int(round(base_amount / unit_price)) if unit_price > 0 else 0
+                    ),
+                    "unit_price": unit_price,
+                    "forecast_method": method,
+                    "seasonal": seasonal_by_cid.get(row.customer_id, {}),
                 }
             )
 
-        forecasts.sort(key=lambda x: x["forecast_amount"], reverse=True)
+        # 9. 结算兜底模型
+        for cid, bucket in settle_buckets.items():
+            base_amount = self._weighted(bucket)
+            if base_amount <= 0:
+                continue
+            meta = settle_meta.get(cid, {})
+            models.append(
+                {
+                    "customer_id": cid,
+                    "company_id": meta.get("company_id", ""),
+                    "customer_name": meta.get("customer_name", ""),
+                    "device_type": "结算",
+                    "consume_level": "",
+                    "is_active": True,
+                    "base_amount": base_amount,
+                    "estimated_usage": 0,
+                    "unit_price": 0.0,
+                    "forecast_method": "settlement_average",
+                    "seasonal": {},
+                }
+            )
 
-        # 限制预测返回条数（forecast_months 参数影响趋势图范围）
-        if forecast_months and forecast_months > 0 and len(forecasts) > forecast_months:
-            forecasts = forecasts[:forecast_months]
+        return models
 
-        return forecasts
+    @staticmethod
+    def _month_idx(value: Any) -> int:
+        """CST 月首（date 或 naive datetime）→ 连续月索引 y*12+m-1"""
+        if isinstance(value, datetime):
+            value = value.date()
+        return value.year * 12 + value.month - 1
+
+    @staticmethod
+    def _cst_date(value: Any) -> date:
+        """timestamptz/date → CST 业务日期"""
+        from ..utils.timezone import CST
+
+        if isinstance(value, datetime):
+            if value.tzinfo is None:
+                return value.date()
+            return value.astimezone(CST).date()
+        return value
+
+    @staticmethod
+    def _percentile(values: List[float], q: float) -> float:
+        """线性插值分位数（q ∈ [0,1]）"""
+        if not values:
+            return 0.0
+        ordered = sorted(values)
+        k = (len(ordered) - 1) * q
+        lo = int(k)
+        hi = min(lo + 1, len(ordered) - 1)
+        return ordered[lo] + (ordered[hi] - ordered[lo]) * (k - lo)
+
+    @staticmethod
+    def _weighted(months: Dict[int, float]) -> float:
+        """月份降序 3:2:1 加权平均（最多取最近 3 个月）"""
+        ranked = sorted(months.items(), reverse=True)[:3]
+        weights = (3, 2, 1)[: len(ranked)]
+        return round(sum(w * v for w, (_, v) in zip(weights, ranked)) / sum(weights), 2)
 
     async def get_forecast_summary(
         self,
@@ -1873,68 +2124,48 @@ class AnalyticsService:
         active_count = len({f["customer_id"] for f in active_forecasts})
         total_count = len({f["customer_id"] for f in forecasts})
 
-        # 本月实际消耗（实盘数据）
-        now = datetime.utcnow()
+        # 实盘月：选中月，或当前 CST 月（卡片「本月实盘」）
         from datetime import datetime as dt
 
-        from ..utils.timezone import CST, UTC
-
-        if month is not None:
-            actual_start = dt(year, month, 1, 0, 0, 0, tzinfo=CST).astimezone(UTC)
-            last_day = monthrange(year, month)[1]
-            actual_end = dt(year, month, last_day, 23, 59, 59, tzinfo=CST).astimezone(UTC)
-        else:
-            actual_start = dt(year, 1, 1, 0, 0, 0, tzinfo=CST).astimezone(UTC)
-            actual_end = now.date()
-
-        actual_stmt = (
-            select(func.coalesce(func.sum(DailyConsumption.total_cost), 0))
-            .join(Customer, DailyConsumption.customer_id == Customer.id)
-            .where(
-                DailyConsumption.consumption_date >= actual_start,
-                DailyConsumption.consumption_date <= actual_end,
-                Customer.deleted_at.is_(None),
-            )
-        )
-        if mine_user_id:
-            actual_stmt = actual_stmt.where(
-                or_(
-                    Customer.manager_id == mine_user_id,
-                    Customer.sales_manager_id == mine_user_id,
-                )
-            )
-        actual_this_month = float((await self.db.execute(actual_stmt)).scalar() or 0)
-
-        # 环比变化（上月 vs 本月实际）
         from dateutil.relativedelta import relativedelta
 
-        last_month = now.date().replace(day=1) - relativedelta(days=1)
-        mom_change = 0.0
-        if actual_this_month > 0:
-            last_stmt = (
+        from ..utils.timezone import CST, UTC, cst_today
+
+        today = cst_today()
+        target = date(year, month, 1) if month is not None else date(today.year, today.month, 1)
+
+        async def month_actual(m: date) -> float:
+            last_day = monthrange(m.year, m.month)[1]
+            start = dt(m.year, m.month, 1, 0, 0, 0, tzinfo=CST).astimezone(UTC)
+            end = dt(m.year, m.month, last_day, 23, 59, 59, tzinfo=CST).astimezone(UTC)
+            stmt = (
                 select(func.coalesce(func.sum(DailyConsumption.total_cost), 0))
                 .join(Customer, DailyConsumption.customer_id == Customer.id)
                 .where(
-                    DailyConsumption.consumption_date >= date(last_month.year, last_month.month, 1),
-                    DailyConsumption.consumption_date
-                    <= date(
-                        last_month.year,
-                        last_month.month,
-                        monthrange(last_month.year, last_month.month)[1],
-                    ),
+                    DailyConsumption.consumption_date >= start,
+                    DailyConsumption.consumption_date <= end,
                     Customer.deleted_at.is_(None),
                 )
             )
             if mine_user_id:
-                last_stmt = last_stmt.where(
+                stmt = stmt.where(
                     or_(
                         Customer.manager_id == mine_user_id,
                         Customer.sales_manager_id == mine_user_id,
                     )
                 )
-            last_actual = float((await self.db.execute(last_stmt)).scalar() or 0)
-            if last_actual > 0:
-                mom_change = round((actual_this_month / last_actual - 1) * 100, 2)
+            return float((await self.db.execute(stmt)).scalar() or 0)
+
+        actual_this_month = await month_actual(target)
+        # 本月整月预测不得低于已发生额（仅当前 CST 月；选中历史月不地板）
+        if target == date(today.year, today.month, 1):
+            total_forecast = max(total_forecast, actual_this_month)
+        last_actual = await month_actual(target - relativedelta(months=1))
+        mom_change = (
+            round((actual_this_month / last_actual - 1) * 100, 2)
+            if actual_this_month > 0 and last_actual > 0
+            else 0.0
+        )
 
         # 置信度
         confidence = await self._calculate_confidence()
@@ -1965,53 +2196,55 @@ class AnalyticsService:
             forecast_until: 截止月份 YYYY-MM
             mine_user_id: 数据可见性约束（服务端强制）
 
-        每月返回预测金额（用量×单价）和实际消费（已发生实盘）。
+        未来各月预测金额 = Σ(活跃客户基准月金额 × 该月同比季节因子)；
+        实盘为已发生消费（total_cost）。
         """
         from calendar import monthrange
+        from datetime import datetime as dt
 
-        # 计算月份范围（按 CST 业务月，不能用 datetime.now().month：
-        # UTC 环境下 CST 次月的前 8 小时会偏一个月）
-        current_month = cst_today().month
+        from ..utils.timezone import CST, UTC, cst_today
 
-        # 确定起始月份
-        if apply_to == "future_only":
-            start_month = current_month
+        # 按 CST 业务月计算范围（UTC 环境下 CST 次月前 8 小时会偏一个月）
+        today = cst_today()
+        cur = (today.year, today.month)
+
+        # 起点：全年从 1 月；仅后续月份从当前月（跨年时该年从 1 月起）
+        if apply_to == "future_only" and year == cur[0]:
+            start = cur
         else:
-            start_month = 1
+            start = (year, 1)
 
-        # 确定结束月份
+        # 终点：forecast_until 精确指定；forecast_months 从当前月起算 N 个月（可跨年）；默认全年
         if forecast_until:
-            # 解析截止月份
             try:
-                end_year, end_month_num = map(int, forecast_until.split("-"))
-                if end_year == year:
-                    end_month = min(end_month_num, 12)
-                else:
-                    end_month = 12
+                ey, em = map(int, forecast_until.split("-"))
+                end = (ey, em)
             except (ValueError, TypeError):
-                end_month = 12
+                end = (year, 12)
         elif forecast_months and forecast_months > 0:
-            # 从起始月开始计算 N 个月，最多 12 月
-            end_month = min(start_month + forecast_months - 1, 12)
+            idx = cur[0] * 12 + cur[1] - 1 + min(forecast_months, 24) - 1
+            end = (idx // 12, idx % 12 + 1)
         else:
-            end_month = 12
+            end = (year, 12)
 
-        # 边界条件：如果起始月份超过结束月份，返回空数组
-        if start_month > end_month:
+        if end < start:
             return []
 
-        # 一次性计算未来月份的预测值（口径与 forecast_consumption 一致）
-        future_forecast = await self._estimate_future_consumption(mine_user_id=mine_user_id)
+        months = []
+        idx = start[0] * 12 + start[1] - 1
+        end_idx = end[0] * 12 + end[1] - 1
+        while idx <= end_idx:
+            months.append((idx // 12, idx % 12 + 1))
+            idx += 1
+
+        # 一次性计算未来各月预测总额（口径与 forecast_consumption / summary 一致）
+        future_totals = await self._forecast_month_totals(months, mine_user_id=mine_user_id)
 
         trend = []
-        for m in range(start_month, end_month + 1):
-            from datetime import datetime as dt
-
-            from ..utils.timezone import CST, UTC
-
-            month_start = dt(year, m, 1, 0, 0, 0, tzinfo=CST).astimezone(UTC)
-            last_day_m = monthrange(year, m)[1]
-            month_end = dt(year, m, last_day_m, 23, 59, 59, tzinfo=CST).astimezone(UTC)
+        for y, m in months:
+            month_start = dt(y, m, 1, 0, 0, 0, tzinfo=CST).astimezone(UTC)
+            last_day_m = monthrange(y, m)[1]
+            month_end = dt(y, m, last_day_m, 23, 59, 59, tzinfo=CST).astimezone(UTC)
 
             # 实际消费
             actual_stmt = (
@@ -2032,15 +2265,21 @@ class AnalyticsService:
                 )
             actual = float((await self.db.execute(actual_stmt)).scalar() or 0)
 
-            # 判断是否已发生：只有有实际数据才标记为实盘
-            is_actual = actual > 0
-
-            # 预测值：如果是实际月份，用实际值；否则用统一预测值
-            forecast = actual if is_actual else future_forecast
+            if (y, m) < cur:
+                # 已结束的自然月一律算实盘；无数据即 0，不把未来预测值画到过去月上
+                is_actual = True
+                forecast = actual
+            else:
+                # 当月为部分实盘（整月预测柱 + 累计实盘线），未来月纯预测
+                is_actual = (y, m) == cur and actual > 0
+                forecast = future_totals.get((y, m), 0.0)
+                if (y, m) == cur:
+                    # 与 summary 同规则：整月预测不得低于当月已发生额
+                    forecast = max(forecast, actual)
 
             trend.append(
                 {
-                    "month": f"{year}-{m:02d}",
+                    "month": f"{y}-{m:02d}",
                     "actual": round(actual, 2) if actual > 0 else None,
                     "forecast": round(forecast, 2),
                     "is_actual": is_actual,
@@ -2118,71 +2357,38 @@ class AnalyticsService:
 
     # ========== 预测消费辅助方法 ==========
 
-    @staticmethod
-    def _month_key(month_str: str) -> int:
-        """将 'YYYY-MM' 转换为可比较的整数键"""
-        year_s, month_s = month_str.split("-")
-        return int(year_s) * 12 + int(month_s)
-
     async def _get_latest_usage_month(self) -> Optional[date]:
-        """获取有消费数据的最新完整月"""
+        """获取有消费数据的最新完整 CST 月
+
+        最新数据月若正是进行中的当前月，说明数据尚未同步完整：存在更早
+        数据时回退到上一月作基线，避免把半月用量当作整月基线。
+        （只有当月数据的新部署保留当月，置信度本来就是 low。）
+        """
         stmt = select(func.max(DailyConsumption.consumption_date))
         max_date = (await self.db.execute(stmt)).scalar()
         if not max_date:
             return None
-        return date(max_date.year, max_date.month, 1)
 
-    async def _get_median_usage_by_type_and_level(self, device_type: Optional[str] = None) -> Dict:
-        """获取各设备类型×消费等级的平均用量（冷启动用）
+        from datetime import datetime as dt
 
-        用 AVG 近似中位数，MVP 阶段精度足够。
-        """
-        stmt = (
-            select(
-                DailyConsumption.device_type,
-                CustomerProfile.consume_level,
-                func.avg(DailyConsumption.order_count).label("avg_orders"),
-            )
-            .join(CustomerProfile, DailyConsumption.customer_id == CustomerProfile.customer_id)
-            .where(
-                DailyConsumption.order_count > 0,
-            )
-            .group_by(
-                DailyConsumption.device_type,
-                CustomerProfile.consume_level,
-            )
-        )
+        from dateutil.relativedelta import relativedelta
 
-        if device_type:
-            stmt = stmt.where(DailyConsumption.device_type == device_type)
+        from ..utils.timezone import CST, UTC, cst_today
 
-        result = (await self.db.execute(stmt)).all()
-
-        medians = {}
-        for row in result:
-            if row.consume_level:
-                key = (row.device_type, row.consume_level)
-                medians[key] = int(row.avg_orders or 0)
-            # 设备类型级兜底
-            type_key = row.device_type
-            if type_key not in medians:
-                medians[type_key] = int(row.avg_orders or 0)
-            else:
-                medians[type_key] = max(medians[type_key], int(row.avg_orders or 0))
-
-        return medians
-
-    async def _cap_outlier(self, orders: int, device_type: str) -> int:
-        """离群截断：超过同设备类型 3 倍均值时截断"""
-        stmt = select(func.avg(DailyConsumption.order_count)).where(
-            DailyConsumption.device_type == device_type,
-            DailyConsumption.order_count > 0,
-        )
-        avg = (await self.db.execute(stmt)).scalar()
-        if avg is None or avg <= 0:
-            return orders
-        cap = int(avg * 3)
-        return min(orders, cap) if orders > cap else orders
+        cst_max = max_date.astimezone(CST)
+        anchor = date(cst_max.year, cst_max.month, 1)
+        if anchor == cst_today().replace(day=1):
+            month_start_utc = dt(anchor.year, anchor.month, 1, tzinfo=CST).astimezone(UTC)
+            has_earlier = (
+                await self.db.execute(
+                    select(DailyConsumption.id)
+                    .where(DailyConsumption.consumption_date < month_start_utc)
+                    .limit(1)
+                )
+            ).first() is not None
+            if has_earlier:
+                anchor -= relativedelta(months=1)
+        return anchor
 
     async def _calculate_confidence(self) -> str:
         """计算置信度（基于数据月份数）"""
@@ -2207,16 +2413,35 @@ class AnalyticsService:
             return "medium"
         return "low"
 
-    async def _estimate_future_consumption(self, mine_user_id: Optional[int] = None) -> float:
-        """估算未来月份的总消费（活跃客户预测口径，与 summary 一致）
+    async def _forecast_month_totals(
+        self, months: List[tuple], mine_user_id: Optional[int] = None
+    ) -> Dict[tuple, float]:
+        """逐月预测总额：Σ(活跃客户基准 × 该月同比季节因子)
 
         mine_user_id: 数据可见性约束（服务端强制）。
         """
-        # 复用 forecast_consumption 计算活跃客户的预测总额
-        now = datetime.utcnow()
-        forecasts = await self.forecast_consumption(year=now.year, mine_user_id=mine_user_id)
-        active_forecasts = [f for f in forecasts if f["is_active"]]
-        return sum(f["forecast_amount"] for f in active_forecasts)
+        models = await self._build_forecast_models(mine_user_id=mine_user_id)
+        active_models = [m for m in models if m["is_active"]]
+        return {
+            (y, m): round(
+                sum(
+                    model["base_amount"] * model["seasonal"].get(m, 1.0) for model in active_models
+                ),
+                2,
+            )
+            for (y, m) in months
+        }
+
+    async def _estimate_future_consumption(self, mine_user_id: Optional[int] = None) -> float:
+        """估算当前 CST 月整月消费（活跃客户预测口径，与 summary 一致）
+
+        mine_user_id: 数据可见性约束（服务端强制）。
+        """
+        today = cst_today()
+        totals = await self._forecast_month_totals(
+            [(today.year, today.month)], mine_user_id=mine_user_id
+        )
+        return totals[(today.year, today.month)]
 
     # ========== 单价配置 ==========
 

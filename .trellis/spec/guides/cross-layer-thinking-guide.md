@@ -1403,3 +1403,46 @@ HTTP 400
 
 用真实请求（或拦截器级测试）构造 `{code: 400, message: "..."}`，断言最终提示包含
 后端 message 的关键片段；只断言「有错误提示」无法发现文案被兜底。
+
+---
+
+## Normalized Ratio vs Percent（0-1 比例 ↔ 0-100 百分数）
+
+[来源: 2026-12-21 — 预测消费/同步日志进度条显示 `8550%`]
+
+### 模式识别
+
+同一个「进度/占比」穿过层边界时，每层各有值域习惯：
+
+- 存储层/日志习惯 0-100 整数（便于列与排查）；
+- 归一化接口习惯 0-1 小数；
+- UI 组件又有自己的约定（Arco 2.57 line `a-progress` 的 `percent` 是 **0-1**，
+  `es/progress/line.js` 内部 `barStyle.width = percent*100%`、`text = percent*100`）。
+
+任一层多做一次换算，结果就是 100 倍偏差：`0.3 → *100 → 30 → *100 → 3000%`。
+
+### Checklist: 新增/修改进度或占比字段时
+
+- [ ] 全链路只换算**一次**，并把值域写在字段定义处：后端返回 `percentage: 0-1` 时，
+      前端模板**直接传**，不得再 `* 100`。
+- [ ] 读组件源码确认值域，不要照抄同类页面写法（同仓库可能同时存在两种假设）。
+      Arco `a-progress` 的 `status` 也只接受 `normal/success/danger/warning`。
+- [ ] 分母可能为 0 的比率显式给出 0（`total > 0 ? a/total : 0`），NaN 会让进度条失效。
+- [ ] 越界值 clamp 到 [0,1]（`Math.min(1, ...)`），历史脏数据不应把进度画到容器外。
+
+### Real-world example (2026-12-21, 同步任务/预测消费进度条)
+
+`backend/app/services/sync_task_service.py` 已把 `percentage` 归一化为 0-1，
+并在注释里写明「Arco Design 期望格式」；但 `ProgressView.vue`、`SyncLogs.vue`
+又 `* 100` 传回 0-100，Arco 再乘 100，于是文本显示 `8550%` 量级、填充宽度溢出。
+`BatchDownloadDetailModal.vue` 的 computed 恰好已是 0-1（`Math.round(ratio*100)/100`），
+证明同一仓库同时存在两种假设。
+
+修复：`ProgressView` 传 `Math.round(percentage*100)/100`；`SyncLogs` 传
+`total_days > 0 ? Math.min(1, completed/total) : 0`；`Forecast.vue` 的本地 0-100 进度状态
+在绑定处 `/100`。
+
+### 验收口径
+
+用**真实组件**挂载断言渲染文本（`percentage=0.3` → 文本 `30%`），不要只测表达式；
+只测 `Math.round(x*100)` 永远发现不了「Arco 内部再乘 100」。

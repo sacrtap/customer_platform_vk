@@ -198,6 +198,8 @@ const onBatchDelete = () => {
 | 断言"弹窗未打开"却读到别的弹窗内容 | 页面 DOM 中同时存在多个 `.arco-modal`（历史弹窗未卸载） | 按可见性过滤：`Array.from(document.querySelectorAll('.arco-modal')).find(x => x.offsetParent !== null)` |
 | 导出失败时提示英文 `Bad Request` 而非后端文案 | axios 拦截器错误分支未解析 Blob 错误体 | **已修复**：`api/index.ts` 错误分支对 `Blob` 先 `await data.text()` 再 `JSON.parse`。新增下载链路无需额外处理，但**不要**在拦截器外重复解析 Blob |
 | 单测挂载含 `a-modal` 的组件：`wrapper.find('textarea')` 找不到，`attachTo: document.body` 后仍不稳定 | `a-modal` 内容 Teleport 到 body，不在 VTU 组件树内；且真实 modal 打开依赖 rAF，jsdom 下时序不稳 | stub `a-modal` 并透传交互事件（`@before-ok`/`@cancel`）与 `title`，弹窗主体（表单/校验）保持真实组件：`{ props: ['title'], template: '<div><slot /><button @click="$emit(\'before-ok\')">确定</button></div>' }`；参照 `components/__tests__/RollbackModal.test.ts` |
+| `a-progress` 显示 `8550%`、进度条宽度溢出 | Arco 2.57 的 line progress 把 `percent` 当 **0-1 比例**（`es/progress/line.js` 内部 `percent * 100`），传 0-100 会被放大百倍；`status="active"` 也不是合法值 | 传 0-1：本地状态是 0-100 时绑定处 `/100`；后端 `SyncTask.percentage`、`completed_days/total_days` 已是 0-1，**直接传**。`status` 只用 `normal/success/danger/warning`。2026-12-21 已修 `Forecast.vue` / `ProgressView.vue` / `SyncLogs.vue`；`BatchDownloadDetailModal` 的 computed 本就是 0-1（勿「顺手」乘 100） |
+
 
 ---
 

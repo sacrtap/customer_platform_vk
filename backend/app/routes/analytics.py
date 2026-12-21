@@ -835,10 +835,12 @@ async def get_prediction_trend(request: Request):
 @auth_required
 @require_permission("analytics:view")
 async def forecast_consumption(request: Request):
-    """预测消费（MVP 版）
+    """预测消费
 
-    基于历史用量（order_count）和单价矩阵估算未来月份消费。
-    返回预测明细列表和汇总统计。
+    金额优先：近 3 个完整月真实消费金额（total_cost）加权平均，缺金额月用
+    「order_count × 单价矩阵」补齐；整 12 个月金额数据时按同比季节因子调整；
+    无消费记录但有结算单的客户用近 3 月结算净额兜底。
+    返回预测明细列表（当前 CST 月整月预测）和汇总统计。
     """
     force_refresh = request.args.get("force_refresh", "").lower() == "true"
     year = int(request.args.get("year", datetime.utcnow().year))

@@ -37,7 +37,7 @@
 
 - **完整技术栈、启动指南和项目状态**: [README.md](../README.md)
 - **详细开发命令**: `Makefile` (根目录), `backend/Makefile`
-- **代码结构探索**: `read backend/app/`, `read frontend/src/`, `codegraph_explore`
+- **代码结构及函数、变量等相关引用的探索**: `read backend/app/`, `read frontend/src/`, `codegraph_explore`
 - **测试配置**: `backend/pyproject.toml`, `frontend/vite.config.ts`, `frontend/package.json`
 - **CI/CD 流程**: `.github/workflows/`
 - **全局规则**: `~/.omp/agent/SYSTEM.md`, `~/.omp/agent/AGENTS.md`
