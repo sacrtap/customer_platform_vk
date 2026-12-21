@@ -8,7 +8,7 @@
 - 触发：消耗分析页新增/修改筛选项
 - 涉及端点：`/consumption/trend`、`/consumption/top`、`/consumption/device-distribution`
   （该页筛选器为**三者共用**，见 `Consumption.vue` 注释「统一筛选（趋势图 + 设备分布 + 客户排行共用）」）
-- 既有筛选项：时间范围、关键词、账号类型、行业、规模等级、消费等级、运营经理、销售经理、ERP系统
+- 既有筛选项：时间范围、关键词、账号类型、是否房产客户（默认“是”）、行业、规模等级、消费等级、运营经理、销售经理、ERP系统
 
 ## 四处必须同步（漏一处即缺陷）
 
@@ -32,10 +32,11 @@
 UI 显示已选新值、网络请求已发出、但返回数据与上一次完全相同。这是本类需求最
 高发的假生效 bug。
 
-三个 cache_key 均为 f-string 拼接，`erp_system` 插在 `consume_level` 与 `manager_id` 之间：
+三个 cache_key 均为 f-string 拼接，`is_real_estate` 插在 `account_type` 与 `industry` 之间
+（2026-12-21 新增房产筛选）；`erp_system` 插在 `consume_level` 与 `manager_id` 之间：
 
 ```python
-cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{industry}:{scale_level}:{consume_level}:{erp_system}:{manager_id}:{sales_manager_id}:scope:{scope_user_id or 'all'}"
+cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{is_real_estate}:{industry}:{scale_level}:{consume_level}:{erp_system}:{manager_id}:{sales_manager_id}:scope:{scope_user_id or 'all'}"
 ```
 
 > 注：`top` 端点的 key 在前面多 `{limit}:{metric}:{keyword}`，结构不同，勿盲目复制；
@@ -54,6 +55,20 @@ cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{industry}:{scale_lev
 - 三个 service 查询**均已 join `Customer`**（`DailyConsumption.customer_id == Customer.id`），
   故只需追加 where，**无需新增 join**；也不要放进 `if industry or scale_level or consume_level:`
   的 CustomerProfile join 守卫块内（ERP 字段在 Customer 表，不在 CustomerProfile）
+
+## 房产客户筛选取值口径
+
+- 存储：`Customer.is_real_estate`（`Boolean`, nullable），NULL 表示历史未标记。
+- 参数：`is_real_estate=true|false`；缺省/空串不筛选（返回全量）。
+- 后端匹配：`Customer.is_real_estate.is_(True/False)` 精确匹配；**false 不包含 NULL**
+  （与客户管理页 `Customer.is_real_estate == is_real_estate` 口径一致）。
+- 页面默认 `is_real_estate=true`（下拉显示“是”），`handleReset()` 恢复为 true；
+  后端不设默认值，未传即全量，便于其他调用方复用。
+- 前端桥接：`filters.is_real_estate: boolean | null` ↔ `FilterDropdown` 的
+  `'true' | 'false' | ''`（复用 `BOOLEAN_FILTER_OPTIONS`）。
+- 该筛选同时作用于三个端点：trend/device 各自追加 where，
+  top/counts 经 `_apply_consumption_customer_filters` 共用；因此也改变
+  `active_customers` / `total_customers` 的分母范围。
 
 ## 空值与不存在值
 
@@ -89,8 +104,9 @@ cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{industry}:{scale_lev
 占比 = round(active_customers / total_customers * 100)，total_customers 为 0 时 0
 ```
 
-页面默认筛选 `account_type='正式账号'`，即「活跃客户数 ÷ 正式账号总数」。分母随全部筛选
-（含账号类型）变化，切到其他账号类型时分母为该类型客户总数，避免 >100%。
+页面默认筛选 `account_type='正式账号'` 且 `is_real_estate=true`，即
+「活跃客户数 ÷ 当前筛选客户总数（默认：正式账号 + 房产客户）」。分母随全部筛选
+（含账号类型、房产客户）变化，避免 >100%。
 
 **禁止**：从 `data`（最多 `limit` 行）去重充当活跃客户数；用前端列表长度、截断数据或硬编码
 常数当分母。
@@ -115,6 +131,8 @@ cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{industry}:{scale_lev
 | 场景 | 预期 |
 |---|---|
 | `?erp_system=yiao` | 仅返回 erp_system=yiao 的客户的消耗 |
+| `?is_real_estate=true` | 仅返回 `Customer.is_real_estate=true` 的客户；`=false` 仅返回 false（NULL 不匹配） |
+| `?is_real_estate=`（空串） | 全量（后端不设默认，前端默认传 true） |
 | `?erp_system=`（空串） | 全量 |
 | `?erp_system=nonexistent` | `[]` |
 | 连续请求不同 erp_system | 各自返回各自数据（缓存不串味） |
@@ -130,6 +148,9 @@ cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{industry}:{scale_lev
 - `test_device_distribution_filter_erp_system` — 命中/不存在值
 - `test_consumption_trend_erp_system_cache_isolation` — **断言 cache_key 含筛选值**
 - `test_top_customers_counts_filter_scope` — `active_customers`/`total_customers` 口径与筛选范围
+- `test_consumption_filters_is_real_estate` — 房产/非房产排行互斥，客户数与 trend/device 金额同步筛选
+- `test_consumption_trend_real_estate_cache_isolation` — cache_key 含 `is_real_estate` 值
+- `frontend/tests/e2e/test_analytics.spec.ts`「是否房产客户筛选默认选中是」— 下拉存在且默认值为“是”
 
 ### 缓存隔离测试的正确写法（踩坑记录）
 

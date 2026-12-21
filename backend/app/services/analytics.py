@@ -199,6 +199,7 @@ class AnalyticsService:
         customer_id: Optional[int] = None,
         keyword: Optional[str] = None,
         account_type: Optional[str] = None,
+        is_real_estate: Optional[bool] = None,
         industry: Optional[str] = None,
         scale_level: Optional[str] = None,
         consume_level: Optional[str] = None,
@@ -236,6 +237,8 @@ class AnalyticsService:
             stmt = stmt.where(Customer.name.ilike(f"%{keyword}%"))
         if account_type:
             stmt = stmt.where(Customer.account_type == account_type)
+        if is_real_estate is not None:
+            stmt = stmt.where(Customer.is_real_estate.is_(is_real_estate))
         if manager_id:
             stmt = stmt.where(Customer.manager_id == manager_id)
         if sales_manager_id:
@@ -304,6 +307,7 @@ class AnalyticsService:
         customer_id: Optional[int] = None,
         keyword: Optional[str] = None,
         account_type: Optional[str] = None,
+        is_real_estate: Optional[bool] = None,
         industry: Optional[str] = None,
         scale_level: Optional[str] = None,
         consume_level: Optional[str] = None,
@@ -340,6 +344,8 @@ class AnalyticsService:
             stmt = stmt.where(Customer.name.ilike(f"%{keyword}%"))
         if account_type:
             stmt = stmt.where(Customer.account_type == account_type)
+        if is_real_estate is not None:
+            stmt = stmt.where(Customer.is_real_estate.is_(is_real_estate))
         if manager_id:
             stmt = stmt.where(Customer.manager_id == manager_id)
         if sales_manager_id:
@@ -469,6 +475,7 @@ class AnalyticsService:
         *,
         keyword: Optional[str] = None,
         account_type: Optional[str] = None,
+        is_real_estate: Optional[bool] = None,
         industry: Optional[str] = None,
         scale_level: Optional[str] = None,
         consume_level: Optional[str] = None,
@@ -482,6 +489,8 @@ class AnalyticsService:
             stmt = stmt.where(Customer.name.ilike(f"%{keyword}%"))
         if account_type:
             stmt = stmt.where(Customer.account_type == account_type)
+        if is_real_estate is not None:
+            stmt = stmt.where(Customer.is_real_estate.is_(is_real_estate))
         if manager_id:
             stmt = stmt.where(Customer.manager_id == manager_id)
         if sales_manager_id:
@@ -516,6 +525,7 @@ class AnalyticsService:
         end_date: datetime,
         keyword: Optional[str] = None,
         account_type: Optional[str] = None,
+        is_real_estate: Optional[bool] = None,
         industry: Optional[str] = None,
         scale_level: Optional[str] = None,
         consume_level: Optional[str] = None,
@@ -532,6 +542,7 @@ class AnalyticsService:
         filters = dict(
             keyword=keyword,
             account_type=account_type,
+            is_real_estate=is_real_estate,
             industry=industry,
             scale_level=scale_level,
             consume_level=consume_level,
@@ -569,6 +580,7 @@ class AnalyticsService:
         limit: int = 10,
         keyword: Optional[str] = None,
         account_type: Optional[str] = None,
+        is_real_estate: Optional[bool] = None,
         industry: Optional[str] = None,
         scale_level: Optional[str] = None,
         consume_level: Optional[str] = None,
@@ -605,6 +617,7 @@ class AnalyticsService:
             stmt,
             keyword=keyword,
             account_type=account_type,
+            is_real_estate=is_real_estate,
             industry=industry,
             scale_level=scale_level,
             consume_level=consume_level,

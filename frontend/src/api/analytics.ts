@@ -20,6 +20,7 @@ export function getConsumptionTrend(params?: {
   keyword?: string
   metric?: 'cost' | 'order_count'
   account_type?: string
+  is_real_estate?: boolean
   industry?: string
   scale_level?: string
   consume_level?: string
@@ -57,6 +58,7 @@ export function getTopCustomers(params?: {
   metric?: 'cost' | 'order_count'
   keyword?: string
   account_type?: string
+  is_real_estate?: boolean
   industry?: string
   scale_level?: string
   consume_level?: string
@@ -87,6 +89,7 @@ export function getDeviceDistribution(params?: {
   keyword?: string
   metric?: 'cost' | 'order_count'
   account_type?: string
+  is_real_estate?: boolean
   industry?: string
   scale_level?: string
   consume_level?: string

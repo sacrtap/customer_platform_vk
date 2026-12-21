@@ -164,6 +164,14 @@ test.describe('消耗分析功能', () => {
     await costRadio.click()
   })
 
+  test('是否房产客户筛选默认选中是', async ({ page }) => {
+    await page.waitForTimeout(1500)
+
+    const realEstateFilter = page.locator('.filter-dropdown', { hasText: '是否房产客户' })
+    await expect(realEstateFilter).toBeVisible()
+    await expect(realEstateFilter.locator('.filter-value')).toHaveText('是')
+  })
+
   test('时间范围筛选', async ({ page }) => {
     // 等待页面加载
     await page.waitForTimeout(2000)

@@ -48,7 +48,7 @@
         :value="formatNumber(activeCustomers)"
         :trend="`占比 ${activeRate}%`"
         trend-type="neutral"
-        hint="占比 = 活跃客户数 ÷ 正式账号总数"
+        hint="占比 = 活跃客户数 ÷ 当前筛选客户总数"
       />
       <KpiCard
         label="日均消耗"
@@ -98,6 +98,12 @@
           v-model="filters.account_type"
           label="账号类型"
           :options="accountTypeOptions"
+          @apply="() => loadData()"
+        />
+        <FilterDropdown
+          v-model="realEstateValue"
+          label="是否房产客户"
+          :options="BOOLEAN_FILTER_OPTIONS"
           @apply="() => loadData()"
         />
         <FilterDropdown
@@ -357,6 +363,7 @@ import { formatCurrency, formatNumber } from '@/utils/formatters'
 import { getIndustryTypes } from '@/api/customers'
 import { getManagers } from '@/api/users'
 import { getErpSystemsList } from '@/api/erpSystems'
+import { BOOLEAN_FILTER_OPTIONS } from '@/constants/customerOptions'
 import type { IndustryType, ErpSystem } from '@/types'
 import CustomerSearchInput from '@/views/customers/components/CustomerSearchInput.vue'
 import SyncDialog from './components/SyncDialog.vue'
@@ -380,6 +387,7 @@ const createDefaultFilters = () => ({
   end_date: '',
   keyword: '',
   account_type: '正式账号',
+  is_real_estate: true as boolean | null,
   industry: [] as string[],
   scale_level: '',
   consume_level: '',
@@ -409,6 +417,13 @@ const salesValue = computed({
   get: () => (filters.sales_manager_id ? String(filters.sales_manager_id) : ''),
   set: (val: string) => {
     filters.sales_manager_id = val ? Number(val) : null
+  },
+})
+// 是否房产客户 computed (string <-> boolean | null)
+const realEstateValue = computed({
+  get: () => (filters.is_real_estate === null ? '' : String(filters.is_real_estate)),
+  set: (val: string) => {
+    filters.is_real_estate = val === '' ? null : val === 'true'
   },
 })
 
@@ -649,6 +664,7 @@ const handleReset = () => {
   filters.start_date = ''
   filters.end_date = ''
   filters.account_type = '正式账号'
+  filters.is_real_estate = true
   filters.industry = []
   filters.scale_level = ''
   filters.consume_level = ''
@@ -698,6 +714,7 @@ const loadTrendData = async (forceRefresh = false) => {
     keyword: filters.keyword || undefined,
     metric: 'cost',
     account_type: filters.account_type || undefined,
+    is_real_estate: filters.is_real_estate ?? undefined,
     industry: filters.industry.length > 0 ? filters.industry.join(',') : undefined,
     scale_level: filters.scale_level || undefined,
     consume_level: filters.consume_level || undefined,
@@ -718,6 +735,7 @@ const loadTopCustomersData = async (forceRefresh = false) => {
     metric: 'cost',
     keyword: filters.keyword || undefined,
     account_type: filters.account_type || undefined,
+    is_real_estate: filters.is_real_estate ?? undefined,
     industry: filters.industry.length > 0 ? filters.industry.join(',') : undefined,
     scale_level: filters.scale_level || undefined,
     consume_level: filters.consume_level || undefined,
@@ -738,6 +756,7 @@ const loadDeviceData = async (forceRefresh = false) => {
     keyword: filters.keyword || undefined,
     metric: 'cost',
     account_type: filters.account_type || undefined,
+    is_real_estate: filters.is_real_estate ?? undefined,
     industry: filters.industry.length > 0 ? filters.industry.join(',') : undefined,
     scale_level: filters.scale_level || undefined,
     consume_level: filters.consume_level || undefined,
