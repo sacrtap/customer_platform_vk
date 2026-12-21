@@ -358,7 +358,7 @@ loading 图标不在弹窗内居中——因为 a-spin 根元素高度塌陷。
 | 列 | key | width | 样式 |
 |---|---|---|---|
 | 客户ID | `company_id` | 64 | `.cust-id`：`font-variant-numeric: tabular-nums` + `--muted` 色 + 13px |
-| 客户名称 | `customer_name` | 200 | `.cust-name`：`font-weight: 600` + `--ink` 色 |
+| 客户名称 | `customer_name` | 172~200 | `.cust-name`：`font-weight: 600` + `--ink` 色；超长名需配 `ellipsis: true, tooltip: true`（客户管理/计费规则 172，余额管理 200） |
 
 **要点**：
 - **客户ID 列只展示 `company_id`（客户编号），绝不以 DB 内部主键 `customer_id` 兜底**。
@@ -370,6 +370,11 @@ loading 图标不在弹窗内居中——因为 a-spin 根元素高度塌陷。
   先确认 `company_id` 在响应里（参照 `pricing.py` 列表与 `balances.py`）。
 - `customer_name` 为空时显示 `-`（`.subtle`），**不要**拼「客户123」这类
   含 DB 主键的兜底文案（客户ID 已独立成列，再拼一次是冗余且误导）。
+- **套餐类型/有效期列按真实数据实测定宽**（2026-12-21 计费规则页）：
+  `package_type` 真实值形如 `T7000-1000`，拼「 套餐」后的 `.tag` 宽约 119px；
+  有效期文本为 `YYYY/MM/DD 至 YYYY/MM/DD`（斜杠格式）约 168px。`PricingRules.vue`
+  据此设 `package_type` 146、`effective_date` 196，并把 `customer_name` 200→172
+  （配 `ellipsis + tooltip` 防止长公司名压列）；改后同步 `scroll.x` = 各列 width 之和。
 
 #### 适用范围与明细类接口的「内部/外部」分列
 

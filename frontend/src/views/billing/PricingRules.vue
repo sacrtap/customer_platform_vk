@@ -234,17 +234,19 @@ interface ColumnDef {
   key: string
   title: string
   width?: number
+  ellipsis?: boolean
+  tooltip?: boolean
 }
 
 const columnDefs: ColumnDef[] = [
   { key: 'company_id', title: '客户ID', width: 64 },
-  { key: 'customer_name', title: '客户名称', width: 200 },
-  { key: 'device_type', title: '设备类型', width: 76 },
-  { key: 'layer_type', title: '楼层类型', width: 76 },
-  { key: 'pricing_type', title: '计费类型', width: 92 },
-  { key: 'unit_price', title: '单价', width: 74 },
-  { key: 'package_type', title: '套餐类型', width: 76 },
-  { key: 'effective_date', title: '有效期', width: 116 },
+  { key: 'customer_name', title: '客户名称', width: 172, ellipsis: true, tooltip: true },
+  { key: 'device_type', title: '设备类型', width: 80 },
+  { key: 'layer_type', title: '楼层类型', width: 80 },
+  { key: 'pricing_type', title: '计费类型', width: 96 },
+  { key: 'unit_price', title: '单价', width: 132 },
+  { key: 'package_type', title: '套餐类型', width: 146 },
+  { key: 'effective_date', title: '有效期', width: 196 },
 ]
 
 const tableColumns = computed<DataTableColumn[]>(() => [
@@ -252,6 +254,8 @@ const tableColumns = computed<DataTableColumn[]>(() => [
     key: col.key,
     title: col.title,
     width: col.width,
+    ellipsis: col.ellipsis,
+    tooltip: col.tooltip,
   })),
   { key: 'action', title: '操作', slotName: 'action', fixed: 'right' as const, width: 124 },
 ])

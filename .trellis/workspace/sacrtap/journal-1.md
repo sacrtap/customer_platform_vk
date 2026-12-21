@@ -1417,3 +1417,25 @@ CRM回款列表关联crm_customers返回owner_name，前端在CRM客户列后新
 ### Status
 
 [OK] **Completed**
+
+
+## Session 57: 计费规则列表列宽优化
+<!-- trellis-session: v=2 fp=b80fa33da170a553 -->
+
+**Date**: 2026-12-21
+**Task**: 计费规则列表列宽优化
+**Branch**: `fix/pricing-rules-column-layout`
+
+### Summary
+
+计费规则页客户名称列宽 200→172 并启用 ellipsis+tooltip；套餐类型 76→146、有效期 116→196，按真实数据实测定宽，消除套餐类型 tag 与有效期文本重叠；全量 14 页在 1440/1600 视口实测无溢出，类型检查/lint/prettier 通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b70632a` | fix(billing): 优化计费规则列表列宽，消除套餐类型与有效期重叠 |
+
+### Status
+
+[OK] **Completed**
