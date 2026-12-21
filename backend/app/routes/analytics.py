@@ -63,7 +63,11 @@ async def get_consumption_trend(request: Request):
     # 数据可见性（服务端强制）：无 customers:view_all 时仅统计当前用户负责的客户，
     # 同时将 scope 并入缓存 key，防止不同可见性用户复用彼此缓存。
     scope_user_id = await customer_scope_user_id(request)
-    cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{industry}:{scale_level}:{consume_level}:{erp_system}:{manager_id}:{sales_manager_id}:scope:{scope_user_id or 'all'}"
+    is_real_estate_raw = request.args.get("is_real_estate")
+    is_real_estate = (
+        is_real_estate_raw.lower() == "true" if is_real_estate_raw is not None else None
+    )
+    cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{is_real_estate}:{industry}:{scale_level}:{consume_level}:{erp_system}:{manager_id}:{sales_manager_id}:scope:{scope_user_id or 'all'}"
     cached = (
         await cache_service.get("analytics_consumption_trend", cache_key)
         if not force_refresh
@@ -84,6 +88,7 @@ async def get_consumption_trend(request: Request):
             customer_id=int(customer_id) if customer_id else None,
             keyword=keyword,
             account_type=account_type,
+            is_real_estate=is_real_estate,
             industry=industry,
             scale_level=scale_level,
             consume_level=consume_level,
@@ -135,7 +140,12 @@ async def get_top_customers(request: Request):
 
     # 数据可见性（服务端强制）：无 customers:view_all 时仅返回当前用户负责的客户
     scope_user_id = await customer_scope_user_id(request)
-    cache_key = f"{start_date}:{end_date}:{limit}:{metric}:{keyword}:{account_type}:{industry}:{scale_level}:{consume_level}:{erp_system}:{manager_id}:{sales_manager_id}:scope:{scope_user_id or 'all'}"
+    is_real_estate_raw = request.args.get("is_real_estate")
+    is_real_estate = (
+        is_real_estate_raw.lower() == "true" if is_real_estate_raw is not None else None
+    )
+    # v2：响应新增 active_customers/total_customers，避开旧缓存缺字段
+    cache_key = f"v2:{start_date}:{end_date}:{limit}:{metric}:{keyword}:{account_type}:{is_real_estate}:{industry}:{scale_level}:{consume_level}:{erp_system}:{manager_id}:{sales_manager_id}:scope:{scope_user_id or 'all'}"
     cached = (
         await cache_service.get("analytics_top_customers", cache_key) if not force_refresh else None
     )
@@ -152,6 +162,21 @@ async def get_top_customers(request: Request):
         limit=limit,
         keyword=keyword,
         account_type=account_type,
+        is_real_estate=is_real_estate,
+        industry=industry,
+        scale_level=scale_level,
+        consume_level=consume_level,
+        erp_system=erp_system,
+        manager_id=int(manager_id) if manager_id else None,
+        sales_manager_id=int(sales_manager_id) if sales_manager_id else None,
+        mine_user_id=scope_user_id,
+    )
+    customer_counts = await service.get_consumption_customer_counts(
+        start_date,
+        end_date,
+        keyword=keyword,
+        account_type=account_type,
+        is_real_estate=is_real_estate,
         industry=industry,
         scale_level=scale_level,
         consume_level=consume_level,
@@ -161,7 +186,13 @@ async def get_top_customers(request: Request):
         mine_user_id=scope_user_id,
     )
 
-    result = {"code": 0, "message": "success", "data": top_customers}
+    result = {
+        "code": 0,
+        "message": "success",
+        "data": top_customers,
+        "active_customers": customer_counts["active_customers"],
+        "total_customers": customer_counts["total_customers"],
+    }
     await cache_service.set("analytics_top_customers", result, cache_key)
     return json(result)
 
@@ -195,7 +226,11 @@ async def get_device_distribution(request: Request):
     cid = customer_id or "all"
     # 数据可见性（服务端强制）：无 customers:view_all 时仅返回当前用户负责的客户
     scope_user_id = await customer_scope_user_id(request)
-    cache_key = f"{start_date}:{end_date}:{cid}:{keyword}:{account_type}:{industry}:{scale_level}:{consume_level}:{erp_system}:{manager_id}:{sales_manager_id}:scope:{scope_user_id or 'all'}"
+    is_real_estate_raw = request.args.get("is_real_estate")
+    is_real_estate = (
+        is_real_estate_raw.lower() == "true" if is_real_estate_raw is not None else None
+    )
+    cache_key = f"{start_date}:{end_date}:{cid}:{keyword}:{account_type}:{is_real_estate}:{industry}:{scale_level}:{consume_level}:{erp_system}:{manager_id}:{sales_manager_id}:scope:{scope_user_id or 'all'}"
     cached = (
         await cache_service.get("analytics_device_distribution", cache_key)
         if not force_refresh
@@ -216,6 +251,7 @@ async def get_device_distribution(request: Request):
         customer_id=int(customer_id) if customer_id else None,
         keyword=keyword,
         account_type=account_type,
+        is_real_estate=is_real_estate,
         industry=industry,
         scale_level=scale_level,
         consume_level=consume_level,

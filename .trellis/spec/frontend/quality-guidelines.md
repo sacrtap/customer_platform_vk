@@ -200,6 +200,29 @@ git add .trellis/ && git commit -m "chore(trellis): 归档任务 ..."
 
 ---
 
+## 占比指标的分母口径
+
+> [来源: 2026-12-21 — 消耗分析「活跃客户数」占比修复；见 `.trellis/spec/backend/analytics-consumption-filters.md`]
+
+**What**: 占比/率类指标（如「活跃客户数」的 `占比 N%`）的分子与分母必须来自**同一筛选口径的完整数据源**。
+分子分母不在前端拼凑：不允许用截断后的排行列表（如 `limit=500`）去重当分子，也不允许写死常数当分母
+（旧实现 `Math.round(activeCustomers / 100 * 100)` 恒等于活跃数）。
+
+**How**:
+
+- 分母由后端计数查询返回（与分子共用筛选条件构建函数），前端只做 `round(active / total * 100)`；
+- 分母为 0 时显示 `0%`（或按产品要求 `-`），不出现 `NaN`/`Infinity`；
+- 后端响应新增字段时必须升级对应 cache_key 版本，避免旧缓存缺字段被前端回退成 0。
+
+**基线 → 预期改进**：
+
+- **基线**：`Consumption.vue` 的 `activeRate` 使用 `/ 100 * 100` 占位公式；活跃客户数从 `limit=500`
+  的客户排行去重，>500 客户时被截断。
+- **预期改进**：后续任何占比 KPI 先确认分母来源（后端同源统计），禁止前端魔数/截断数据推导；
+  对照验证时检查新页面占比是否满足 `active_customers <= total_customers` 且 ≤100%。
+
+---
+
 ## Dev Commands
 
 ```bash

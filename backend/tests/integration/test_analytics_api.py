@@ -413,6 +413,190 @@ async def test_top_customers_success(test_client, auth_token, mock_cache):
     assert data["message"] == "success"
     assert "data" in data
     assert isinstance(data["data"], list)
+    assert isinstance(data["active_customers"], int)
+    assert isinstance(data["total_customers"], int)
+    assert data["active_customers"] <= data["total_customers"]
+
+
+@pytest.mark.asyncio
+async def test_top_customers_counts_filter_scope(test_client, auth_token, db_session, mock_cache):
+    """活跃/总客户数口径：活跃受时间范围影响，总数随筛选条件过滤"""
+    cid, _ = _seed_erp_consumption(db_session, "05")
+    name = db_session.execute(
+        text("SELECT name FROM customers WHERE id = :id"), {"id": cid}
+    ).scalar_one()
+
+    today = datetime.now(timezone.utc).date()
+
+    async def _fetch(**params):
+        _request, response = await test_client.get(
+            "/api/v1/analytics/consumption/top",
+            headers=auth_token,
+            params={"keyword": name, **params},
+        )
+        assert response.status == 200
+        assert response.json["code"] == 0
+        return response.json
+
+    current = await _fetch(
+        start_date=(today - timedelta(days=7)).isoformat(), end_date=today.isoformat()
+    )
+    assert current["active_customers"] == 1
+    assert current["total_customers"] == 1
+
+    # 时间范围不含消耗日：活跃客户数归 0，客户总数仍为 1
+    old = await _fetch(
+        start_date=(today - timedelta(days=365)).isoformat(),
+        end_date=(today - timedelta(days=300)).isoformat(),
+    )
+    assert old["active_customers"] == 0
+    assert old["total_customers"] == 1
+
+    # 账号类型筛选同时作用于活跃数与总数（种子账号类型为 enterprise）
+    other_type = await _fetch(
+        start_date=(today - timedelta(days=7)).isoformat(),
+        end_date=today.isoformat(),
+        account_type="正式账号",
+    )
+    assert other_type["active_customers"] == 0
+    assert other_type["total_customers"] == 0
+
+
+def _seed_real_estate_consumption(db_session, suffix: str):
+    """造房产/非房产各一个客户 + 每日消耗，用于房产客户筛选测试
+
+    两个客户名称共用「房产筛选_」前缀，测试用 keyword 精确收窄范围。
+    """
+    import uuid
+
+    cid_real = 97200 + int(suffix)
+    cid_non = 97300 + int(suffix)
+    consume_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    tag = uuid.uuid4().hex[:6]
+
+    for cid, is_real, cost in [(cid_real, True, 700.0), (cid_non, False, 300.0)]:
+        db_session.execute(
+            text("""
+            INSERT INTO customers (id, company_id, name, account_type,
+                                   settlement_cycle, settlement_type,
+                                   is_real_estate, created_at, updated_at)
+            VALUES (:id, :company_id, :name, 'enterprise', 'monthly', 'prepaid',
+                    :is_real, NOW(), NOW())
+            """),
+            {
+                "id": cid,
+                "company_id": cid,
+                "name": f"房产筛选_{tag}_{'是' if is_real else '否'}",
+                "is_real": is_real,
+            },
+        )
+        db_session.execute(
+            text("""
+            INSERT INTO daily_consumptions (customer_id, consumption_date, device_type,
+                                            layer_type, order_count, total_cost,
+                                            created_at)
+            VALUES (:cid, :d, 'camera', 'default', 1, :cost, NOW())
+            """),
+            {"cid": cid, "d": consume_date, "cost": cost},
+        )
+    db_session.commit()
+    return cid_real, cid_non
+
+
+@pytest.mark.asyncio
+async def test_consumption_filters_is_real_estate(test_client, auth_token, db_session, mock_cache):
+    """房产客户筛选同时作用于排行/客户数/趋势/设备分布"""
+    cid_real, cid_non = _seed_real_estate_consumption(db_session, "01")
+
+    today = datetime.now(timezone.utc).date()
+    params = {
+        "start_date": (today - timedelta(days=7)).isoformat(),
+        "end_date": today.isoformat(),
+        "keyword": "房产筛选_",
+        "force_refresh": "true",
+    }
+
+    async def _top(**extra):
+        _request, response = await test_client.get(
+            "/api/v1/analytics/consumption/top",
+            headers=auth_token,
+            params={**params, **extra},
+        )
+        assert response.status == 200
+        return response.json
+
+    real = await _top(is_real_estate="true")
+    assert [row["customer_id"] for row in real["data"]] == [cid_real]
+    assert real["active_customers"] == 1
+    assert real["total_customers"] == 1
+
+    non_real = await _top(is_real_estate="false")
+    assert [row["customer_id"] for row in non_real["data"]] == [cid_non]
+    assert non_real["active_customers"] == 1
+    assert non_real["total_customers"] == 1
+
+    # 不传房产筛选：两个客户都参与统计
+    unfiltered = await _top()
+    assert unfiltered["total_customers"] == 2
+
+    async def _cost(endpoint: str, **extra):
+        _request, response = await test_client.get(
+            f"/api/v1/analytics/consumption/{endpoint}",
+            headers=auth_token,
+            params={**params, **extra},
+        )
+        assert response.status == 200
+        return sum(row["cost"] for row in response.json["data"])
+
+    assert await _cost("trend", is_real_estate="true") == 700.0
+    assert await _cost("trend", is_real_estate="false") == 300.0
+    assert await _cost("device-distribution", is_real_estate="true") == 700.0
+    assert await _cost("device-distribution", is_real_estate="false") == 300.0
+
+
+@pytest.mark.asyncio
+async def test_consumption_trend_real_estate_cache_isolation(
+    test_client, auth_token, db_session, mock_cache
+):
+    """房产筛选纳入缓存 key — true/false 必须产生不同缓存键"""
+    from unittest.mock import AsyncMock, MagicMock
+
+    import app.routes.analytics as analytics_routes
+
+    _seed_real_estate_consumption(db_session, "02")
+
+    today = datetime.now(timezone.utc).date()
+    params = {
+        "start_date": (today - timedelta(days=7)).isoformat(),
+        "end_date": today.isoformat(),
+        "keyword": "房产筛选_",
+        "force_refresh": "true",
+    }
+
+    spy_cache = MagicMock()
+    spy_cache.get = AsyncMock(return_value=None)
+    spy_cache.set = AsyncMock(return_value=True)
+
+    original = analytics_routes.cache_service
+    analytics_routes.cache_service = spy_cache
+    try:
+        for value in ("true", "false"):
+            _request, response = await test_client.get(
+                "/api/v1/analytics/consumption/trend",
+                headers=auth_token,
+                params={**params, "is_real_estate": value},
+            )
+            assert response.status == 200
+
+        trend_keys = [
+            call.args[2]
+            for call in spy_cache.set.call_args_list
+            if call.args and call.args[0] == "analytics_consumption_trend"
+        ]
+        assert any(":true:" in key for key in trend_keys)
+        assert any(":false:" in key for key in trend_keys)
+    finally:
+        analytics_routes.cache_service = original
 
 
 @pytest.mark.asyncio
