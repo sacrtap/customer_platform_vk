@@ -76,7 +76,7 @@
         </div>
       </div>
 
-      <!-- 表格 -->
+      <!-- 表格：宽度按内容自适应（操作列随按钮组变化），固定 scroll.x 会挤压按钮折行 -->
       <DataTable
         :columns="tableColumns"
         :data="invoices as unknown as Record<string, unknown>[]"
@@ -85,7 +85,7 @@
         :row-key="'id'"
         :row-selection="rowSelectionConfig"
         :row-class="'row-clickable'"
-        :scroll="{ x: 1722 }"
+        :scroll="{ x: 'max-content' }"
         :storage-key="STORAGE_KEY"
         @page-change="onPageChange"
         @page-size-change="onPageSizeChange"
@@ -565,7 +565,8 @@ const tableColumns = computed<DataTableColumn[]>(() => [
       ? { sortDirections: ['ascend', 'descend'] as ('ascend' | 'descend')[] }
       : undefined,
   })),
-  { key: 'action', title: '操作', slotName: 'action', fixed: 'right' as const, width: 174 },
+  // 操作列不设 width：由按钮组内容自适应（配合 scroll.x='max-content'），避免按钮折行
+  { key: 'action', title: '操作', slotName: 'action', fixed: 'right' as const },
 ])
 
 // --- 分页配置：透传给 a-table 内置分页 ---

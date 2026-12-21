@@ -75,7 +75,8 @@ interface Props {
   pagination?: Record<string, unknown> | boolean
   rowSelection?: Record<string, unknown>
   rowClass?: string | ((record: Record<string, unknown>) => string)
-  scroll?: { x?: number; y?: number }
+  /** 透传 Arco scroll；x/y 支持 'max-content' 等字符串，使列宽按内容自适应 */
+  scroll?: { x?: number | string; y?: number | string }
   /** 列设置持久化 key；不传则不启用列设置 */
   storageKey?: string
   /** 缺省 true；为 false 时即使传 storageKey 也不显示入口 */
