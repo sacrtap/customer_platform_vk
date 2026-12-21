@@ -191,6 +191,15 @@ git add .trellis/ && git commit -m "chore(trellis): 归档任务 ..."
 
 ---
 
+## 聚合统计的空数据归零
+
+消耗分析页 `Consumption.vue` 的 `calculateStats()`：`/consumption/trend` 返回空数组（筛选无结果）或仅 1 天时，
+必须在函数开头把 `totalConsumption` / `totalOrderCount` / `dailyAverage` / 环比值归零，否则 KPI 卡片会残留上一次筛选的旧值
+（表现为活跃客户数已变 0，而总消耗与平均客单价仍显示旧数据）。
+派生指标（如平均客单价 = 总消耗 ÷ 订单总量）用 `computed` 推导，分母为 0 时返回 `null` 由模板显示 `-`，避免 NaN。
+
+---
+
 ## Dev Commands
 
 ```bash
