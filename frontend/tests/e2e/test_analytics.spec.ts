@@ -203,6 +203,14 @@ test.describe('消耗分析功能', () => {
     await expect(kpiCards.nth(0).locator('.kpi-label')).toContainText('总消耗金额')
     await expect(kpiCards.nth(1).locator('.kpi-label')).toContainText('订单总量')
     await expect(kpiCards.nth(2).locator('.kpi-label')).toContainText('活跃客户数')
+    // 占比 = 活跃客户数 / 正式账号总数，必须是不超过 100% 的百分比
+    const rateMatch = (await kpiCards.nth(2).locator('.kpi-trend').textContent())?.match(
+      /^占比 (\d+)%$/
+    )
+    expect(rateMatch, '活跃客户数占比格式应为「占比 N%」').not.toBeNull()
+    const rate = Number(rateMatch?.[1])
+    expect(rate).toBeGreaterThanOrEqual(0)
+    expect(rate).toBeLessThanOrEqual(100)
     await expect(kpiCards.nth(3).locator('.kpi-label')).toContainText('日均消耗')
     await expect(kpiCards.nth(4).locator('.kpi-label')).toContainText('周期内平均客单价')
     // 值必须是货币金额或 '-'（无订单兜底），不能是 NaN/Infinity

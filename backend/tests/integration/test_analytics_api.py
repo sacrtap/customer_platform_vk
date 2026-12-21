@@ -413,6 +413,53 @@ async def test_top_customers_success(test_client, auth_token, mock_cache):
     assert data["message"] == "success"
     assert "data" in data
     assert isinstance(data["data"], list)
+    assert isinstance(data["active_customers"], int)
+    assert isinstance(data["total_customers"], int)
+    assert data["active_customers"] <= data["total_customers"]
+
+
+@pytest.mark.asyncio
+async def test_top_customers_counts_filter_scope(test_client, auth_token, db_session, mock_cache):
+    """活跃/总客户数口径：活跃受时间范围影响，总数随筛选条件过滤"""
+    cid, _ = _seed_erp_consumption(db_session, "05")
+    name = db_session.execute(
+        text("SELECT name FROM customers WHERE id = :id"), {"id": cid}
+    ).scalar_one()
+
+    today = datetime.now(timezone.utc).date()
+
+    async def _fetch(**params):
+        _request, response = await test_client.get(
+            "/api/v1/analytics/consumption/top",
+            headers=auth_token,
+            params={"keyword": name, **params},
+        )
+        assert response.status == 200
+        assert response.json["code"] == 0
+        return response.json
+
+    current = await _fetch(
+        start_date=(today - timedelta(days=7)).isoformat(), end_date=today.isoformat()
+    )
+    assert current["active_customers"] == 1
+    assert current["total_customers"] == 1
+
+    # 时间范围不含消耗日：活跃客户数归 0，客户总数仍为 1
+    old = await _fetch(
+        start_date=(today - timedelta(days=365)).isoformat(),
+        end_date=(today - timedelta(days=300)).isoformat(),
+    )
+    assert old["active_customers"] == 0
+    assert old["total_customers"] == 1
+
+    # 账号类型筛选同时作用于活跃数与总数（种子账号类型为 enterprise）
+    other_type = await _fetch(
+        start_date=(today - timedelta(days=7)).isoformat(),
+        end_date=today.isoformat(),
+        account_type="正式账号",
+    )
+    assert other_type["active_customers"] == 0
+    assert other_type["total_customers"] == 0
 
 
 @pytest.mark.asyncio

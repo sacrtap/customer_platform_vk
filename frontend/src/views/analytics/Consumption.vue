@@ -48,6 +48,7 @@
         :value="formatNumber(activeCustomers)"
         :trend="`占比 ${activeRate}%`"
         trend-type="neutral"
+        hint="占比 = 活跃客户数 ÷ 正式账号总数"
       />
       <KpiCard
         label="日均消耗"
@@ -481,6 +482,8 @@ const avgOrderValue = computed(() =>
 )
 const orderTrend = ref(0)
 const activeCustomers = ref(0)
+// 当前筛选下客户总数（默认账号类型为正式账号）：占比分母，由后端统计返回
+const totalCustomers = ref(0)
 const activeRate = ref(0)
 const dailyAverage = ref(0)
 const trend = ref(0)
@@ -724,6 +727,8 @@ const loadTopCustomersData = async (forceRefresh = false) => {
     force_refresh: forceRefresh || undefined,
   })
   topCustomers.value = res.data || []
+  activeCustomers.value = res.active_customers ?? 0
+  totalCustomers.value = res.total_customers ?? 0
 }
 
 const loadDeviceData = async (forceRefresh = false) => {
@@ -770,8 +775,8 @@ const calculateStats = () => {
         prevOrders > 0 ? Math.round(((lastOrders - prevOrders) / prevOrders) * 100) : 0
     }
   }
-  activeCustomers.value = new Set(topCustomers.value.map((c) => c.customer_id)).size
-  activeRate.value = activeCustomers.value > 0 ? Math.round((activeCustomers.value / 100) * 100) : 0
+  activeRate.value =
+    totalCustomers.value > 0 ? Math.round((activeCustomers.value / totalCustomers.value) * 100) : 0
   avgTrend.value = 0
 }
 

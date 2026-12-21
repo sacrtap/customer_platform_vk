@@ -370,6 +370,42 @@ class TestGetConsumptionTrend:
         assert result[1]["total_amount"] == 1000.00
 
 
+class TestGetConsumptionCustomerCounts:
+    """get_consumption_customer_counts 测试"""
+
+    async def test_counts_active_and_total(self, analytics_service):
+        """活跃客户数（周期内有消耗）与客户总数（不受时间范围影响）分别返回"""
+        service, mock_db = analytics_service
+        mock_db.execute.side_effect = [
+            make_mock_execute_result([], scalar_value=12),  # active
+            make_mock_execute_result([], scalar_value=100),  # total
+        ]
+
+        result = await service.get_consumption_customer_counts(
+            start_date=datetime(2026, 1, 1),
+            end_date=datetime(2026, 1, 31),
+            account_type="正式账号",
+        )
+
+        assert result == {"active_customers": 12, "total_customers": 100}
+        assert mock_db.execute.await_count == 2
+
+    async def test_counts_zero_when_no_customers(self, analytics_service):
+        """无客户时返回 0，不抛除零/空值错误"""
+        service, mock_db = analytics_service
+        mock_db.execute.side_effect = [
+            make_mock_execute_result([], scalar_value=0),
+            make_mock_execute_result([], scalar_value=None),
+        ]
+
+        result = await service.get_consumption_customer_counts(
+            start_date=datetime(2026, 1, 1),
+            end_date=datetime(2026, 1, 31),
+        )
+
+        assert result == {"active_customers": 0, "total_customers": 0}
+
+
 class TestGetTopCustomers:
     """get_top_customers 测试"""
 

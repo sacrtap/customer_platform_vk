@@ -40,6 +40,16 @@ export interface TopCustomer {
   total_amount?: number
 }
 
+export interface TopCustomerResponse {
+  code: number
+  message: string
+  data: TopCustomer[]
+  /** 周期内有消耗的客户数 */
+  active_customers: number
+  /** 当前筛选下客户总数（默认账号类型为正式账号） */
+  total_customers: number
+}
+
 export function getTopCustomers(params?: {
   start_date?: string
   end_date?: string
@@ -55,7 +65,9 @@ export function getTopCustomers(params?: {
   sales_manager_id?: number
   force_refresh?: boolean
 }) {
-  return api.get('/analytics/consumption/top', { params })
+  return api.get('/analytics/consumption/top', {
+    params,
+  }) as unknown as Promise<TopCustomerResponse>
 }
 
 export interface DeviceDistributionItem {

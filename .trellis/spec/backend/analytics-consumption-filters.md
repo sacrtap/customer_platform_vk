@@ -17,7 +17,11 @@
 | 1 前端筛选态 | `frontend/src/views/analytics/Consumption.vue` | `createDefaultFilters()` 加字段 + `handleReset()` 重置 + 模板 `FilterDropdown` + 字典 ref/加载函数/`onMounted` 调用 |
 | 2 前端 API 签名 | `frontend/src/api/analytics.ts` | `getConsumptionTrend` / `getTopCustomers` / `getDeviceDistribution` 三个函数签名加参数 |
 | 3 路由 | `backend/app/routes/analytics.py` | 读 `request.args.get(...)` → 透传 service → **cache_key 纳入** |
-| 4 服务 | `backend/app/services/analytics.py` | `get_consumption_trend_with_metric` / `get_top_customers_with_metric` / `get_device_type_distribution_with_metric` 加参数 + `stmt.where(...)` |
+| 4 服务 | `backend/app/services/analytics.py` | `get_consumption_trend_with_metric` / `get_device_type_distribution_with_metric` 独立加参数 + `stmt.where(...)`；`get_top_customers_with_metric` 与 `get_consumption_customer_counts` 共用 `_apply_consumption_customer_filters`，改筛选只改 helper 一处 |
+
+> 注意：不要复用同文件后方的 `_apply_customer_filters`（回款分析专用，走 `Invoice.customer_id`、
+> 画像字段用 `Customer.scale_level/consume_level`、无 `erp_system`）。消耗分析筛选已抽为
+> `_apply_consumption_customer_filters`（`CustomerProfile` + `IndustryType` + `erp_system`）。
 
 ## 缓存 key 陷阱（最关键）
 
@@ -34,7 +38,12 @@ UI 显示已选新值、网络请求已发出、但返回数据与上一次完�
 cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{industry}:{scale_level}:{consume_level}:{erp_system}:{manager_id}:{sales_manager_id}:scope:{scope_user_id or 'all'}"
 ```
 
-> 注：`top` 端点的 key 在前面多 `{limit}:{metric}:{keyword}`，结构不同，勿盲目复制。
+> 注：`top` 端点的 key 在前面多 `{limit}:{metric}:{keyword}`，结构不同，勿盲目复制；
+> 且现以 `v2:` 开头（2026-12-21 响应新增 `active_customers`/`total_customers` 后升版本，
+> 避免旧缓存缺字段）。
+
+**响应字段扩展必须升 cache_key 版本**：旧缓存命中时新字段缺失，前端只能回退 0，
+表现为「改了后端但页面数据不对」直到 TTL 过期。
 
 ## ERP 系统筛选取值口径
 
@@ -59,6 +68,48 @@ cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{industry}:{scale_lev
 与 ERP 筛选是叠加关系：ERP 只是在 scope 之上再追加 where。scope 已并入 cache_key
 （`scope:{scope_user_id or 'all'}` 后缀），新增筛选不要破坏该后缀。
 
+## 客户数口径：活跃客户数占比（`/consumption/top`）
+
+> 2026-12-21 修复：KPI「活跃客户数」占比原为前端占位公式
+> `Math.round(activeCustomers / 100 * 100)`（恒等于活跃数），且活跃数来自 `limit=500`
+> 的排行去重（超 500 被截断）。
+
+### 契约
+
+`GET /api/v1/analytics/consumption/top` 响应顶层新增（与 `data` 同级）：
+
+| 字段 | 口径 |
+|---|---|
+| `active_customers` | 查询时间范围内有 `DailyConsumption` 的 `DISTINCT customer_id` 数，受全部筛选 + `mine_user_id` 约束 |
+| `total_customers` | 当前筛选条件下 `Customer.deleted_at IS NULL` 的客户总数（`COUNT(DISTINCT Customer.id)`），**不受时间范围限制**；由 `get_consumption_customer_counts` 与 `get_top_customers_with_metric` 共用 `_apply_consumption_customer_filters` |
+
+前端公式（`Consumption.vue::calculateStats`）：
+
+```text
+占比 = round(active_customers / total_customers * 100)，total_customers 为 0 时 0
+```
+
+页面默认筛选 `account_type='正式账号'`，即「活跃客户数 ÷ 正式账号总数」。分母随全部筛选
+（含账号类型）变化，切到其他账号类型时分母为该类型客户总数，避免 >100%。
+
+**禁止**：从 `data`（最多 `limit` 行）去重充当活跃客户数；用前端列表长度、截断数据或硬编码
+常数当分母。
+
+### 基线 → 预期改进
+
+- **基线**：`Consumption.vue` 的 `activeRate` 用 `/ 100 * 100` 占位，占比显示值等于活跃客户数；
+  活跃数由 `limit=500` 排行去重，客户数 >500 时被截断。
+- **预期改进**：占比类 KPI 分子/分母均由后端按同一筛选口径返回；`total_customers` 不受时间范围
+  限制；新增/修改筛选时同步 `_apply_consumption_customer_filters`；字段扩展升 cache_key 版本。
+  对照验证：同类页面（回款/健康度）新增占比指标先核对后端是否已有同源计数，禁止前端兜底魔数。
+
+### 客户数口径测试
+
+- `backend/tests/test_analytics_service.py::TestGetConsumptionCustomerCounts` — 活跃/总数取值与零值
+- `backend/tests/integration/test_analytics_api.py::test_top_customers_counts_filter_scope` —
+  活跃受时间范围影响、总数不受；账号类型筛选同时作用于两者
+- `frontend/tests/e2e/test_analytics.spec.ts`「统计卡片显示」— 占比文案为 `占比 N%` 且 ≤100
+
 ## Validation & Error Matrix
 
 | 场景 | 预期 |
@@ -67,6 +118,8 @@ cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{industry}:{scale_lev
 | `?erp_system=`（空串） | 全量 |
 | `?erp_system=nonexistent` | `[]` |
 | 连续请求不同 erp_system | 各自返回各自数据（缓存不串味） |
+| 筛选条件下无客户 | `active_customers=0`、`total_customers=0`，前端占比 `0%` |
+| 时间范围无消耗但筛选命中客户 | `active_customers=0`、`total_customers=N`，前端占比 `0%` |
 
 ## Tests Required
 
@@ -76,6 +129,7 @@ cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{industry}:{scale_lev
 - `test_top_customers_filter_erp_system` — 按 customer_id 断言命中与排除
 - `test_device_distribution_filter_erp_system` — 命中/不存在值
 - `test_consumption_trend_erp_system_cache_isolation` — **断言 cache_key 含筛选值**
+- `test_top_customers_counts_filter_scope` — `active_customers`/`total_customers` 口径与筛选范围
 
 ### 缓存隔离测试的正确写法（踩坑记录）
 

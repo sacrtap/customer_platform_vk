@@ -463,6 +463,104 @@ class AnalyticsService:
             for row in result
         ]
 
+    @staticmethod
+    def _apply_consumption_customer_filters(
+        stmt: Any,
+        *,
+        keyword: Optional[str] = None,
+        account_type: Optional[str] = None,
+        industry: Optional[str] = None,
+        scale_level: Optional[str] = None,
+        consume_level: Optional[str] = None,
+        erp_system: Optional[str] = None,
+        manager_id: Optional[int] = None,
+        sales_manager_id: Optional[int] = None,
+        mine_user_id: Optional[int] = None,
+    ) -> Any:
+        """叠加消耗分析页统一筛选条件（调用方查询需已包含 Customer 表）"""
+        if keyword:
+            stmt = stmt.where(Customer.name.ilike(f"%{keyword}%"))
+        if account_type:
+            stmt = stmt.where(Customer.account_type == account_type)
+        if manager_id:
+            stmt = stmt.where(Customer.manager_id == manager_id)
+        if sales_manager_id:
+            stmt = stmt.where(Customer.sales_manager_id == sales_manager_id)
+        if mine_user_id:
+            stmt = stmt.where(
+                or_(
+                    Customer.manager_id == mine_user_id,
+                    Customer.sales_manager_id == mine_user_id,
+                )
+            )
+        if industry or scale_level or consume_level:
+            stmt = stmt.outerjoin(CustomerProfile, Customer.id == CustomerProfile.customer_id)
+            if scale_level:
+                stmt = stmt.where(CustomerProfile.scale_level == scale_level)
+        if consume_level:
+            stmt = stmt.where(CustomerProfile.consume_level == consume_level)
+        if erp_system:
+            stmt = stmt.where(Customer.erp_system == erp_system)
+        if industry:
+            industry_names = [n.strip() for n in industry.split(",") if n.strip()]
+            if industry_names:
+                stmt = stmt.outerjoin(
+                    IndustryType, CustomerProfile.industry_type_id == IndustryType.id
+                )
+                stmt = stmt.where(IndustryType.name.in_(industry_names))
+        return stmt
+
+    async def get_consumption_customer_counts(
+        self,
+        start_date: datetime,
+        end_date: datetime,
+        keyword: Optional[str] = None,
+        account_type: Optional[str] = None,
+        industry: Optional[str] = None,
+        scale_level: Optional[str] = None,
+        consume_level: Optional[str] = None,
+        erp_system: Optional[str] = None,
+        manager_id: Optional[int] = None,
+        sales_manager_id: Optional[int] = None,
+        mine_user_id: Optional[int] = None,
+    ) -> Dict[str, int]:
+        """消耗分析页客户数口径：周期内有消耗的活跃客户数 + 当前筛选下客户总数
+
+        客户总数不受时间范围限制；与排行的筛选条件一致（默认账号类型筛选为正式账号，
+        即「活跃客户数 / 正式账号总数」）。mine_user_id: 数据可见性约束（服务端强制）。
+        """
+        filters = dict(
+            keyword=keyword,
+            account_type=account_type,
+            industry=industry,
+            scale_level=scale_level,
+            consume_level=consume_level,
+            erp_system=erp_system,
+            manager_id=manager_id,
+            sales_manager_id=sales_manager_id,
+            mine_user_id=mine_user_id,
+        )
+        active_stmt = (
+            select(func.count(func.distinct(DailyConsumption.customer_id)))
+            .join(Customer, DailyConsumption.customer_id == Customer.id)
+            .where(
+                and_(
+                    DailyConsumption.consumption_date >= start_date,
+                    DailyConsumption.consumption_date <= end_date,
+                    Customer.deleted_at.is_(None),
+                )
+            )
+        )
+        active_stmt = self._apply_consumption_customer_filters(active_stmt, **filters)
+        total_stmt = select(func.count(func.distinct(Customer.id))).where(
+            Customer.deleted_at.is_(None)
+        )
+        total_stmt = self._apply_consumption_customer_filters(total_stmt, **filters)
+
+        active = int((await self.db.execute(active_stmt)).scalar() or 0)
+        total = int((await self.db.execute(total_stmt)).scalar() or 0)
+        return {"active_customers": active, "total_customers": total}
+
     async def get_top_customers_with_metric(
         self,
         start_date: datetime,
@@ -503,38 +601,18 @@ class AnalyticsService:
             )
         )
 
-        if keyword:
-            stmt = stmt.where(Customer.name.ilike(f"%{keyword}%"))
-        if account_type:
-            stmt = stmt.where(Customer.account_type == account_type)
-        if manager_id:
-            stmt = stmt.where(Customer.manager_id == manager_id)
-        if sales_manager_id:
-            stmt = stmt.where(Customer.sales_manager_id == sales_manager_id)
-        if mine_user_id:
-            stmt = stmt.where(
-                or_(
-                    Customer.manager_id == mine_user_id,
-                    Customer.sales_manager_id == mine_user_id,
-                )
-            )
-        # 需要关联 CustomerProfile 的筛选条件
-        if industry or scale_level or consume_level:
-            stmt = stmt.outerjoin(CustomerProfile, Customer.id == CustomerProfile.customer_id)
-            if scale_level:
-                stmt = stmt.where(CustomerProfile.scale_level == scale_level)
-        if consume_level:
-            stmt = stmt.where(CustomerProfile.consume_level == consume_level)
-        if erp_system:
-            # ERP 系统筛选：Customer.erp_system 存 ErpSystem.value，精确匹配（Customer 已 join）
-            stmt = stmt.where(Customer.erp_system == erp_system)
-        if industry:
-            industry_names = [n.strip() for n in industry.split(",") if n.strip()]
-            if industry_names:
-                stmt = stmt.outerjoin(
-                    IndustryType, CustomerProfile.industry_type_id == IndustryType.id
-                )
-                stmt = stmt.where(IndustryType.name.in_(industry_names))
+        stmt = self._apply_consumption_customer_filters(
+            stmt,
+            keyword=keyword,
+            account_type=account_type,
+            industry=industry,
+            scale_level=scale_level,
+            consume_level=consume_level,
+            erp_system=erp_system,
+            manager_id=manager_id,
+            sales_manager_id=sales_manager_id,
+            mine_user_id=mine_user_id,
+        )
 
         stmt = stmt.group_by(Customer.id, Customer.name, Customer.company_id)
 
