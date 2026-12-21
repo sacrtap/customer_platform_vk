@@ -69,6 +69,10 @@
               <template #icon><icon-settings /></template>
               预测参数
             </a-button>
+            <a-button type="text" @click="showRulesDrawer = true">
+              <template #icon><icon-info-circle /></template>
+              预测规则
+            </a-button>
           </a-space>
         </a-form-item>
       </a-form>
@@ -169,10 +173,15 @@
       </div>
     </a-modal>
 
+    <!-- 预测规则说明抽屉 -->
+    <ForecastRulesDrawer v-model:visible="showRulesDrawer" />
+
     <!-- 统计卡片 -->
     <div class="stats-grid">
       <div class="stat-card">
-        <div class="stat-label">预测消费总额</div>
+        <div class="stat-label">
+          预测消费总额（{{ filters.month ? `${filters.year}年${filters.month}月` : '本月' }}）
+        </div>
         <div class="stat-value">{{ formatCurrency(summary.total_forecast) }}</div>
         <div class="stat-trend">
           <span class="confidence-tag" :class="'confidence-' + summary.confidence">
@@ -263,15 +272,23 @@
         :storage-key="STORAGE_KEY"
         @page-change="handlePageChange"
       >
+        <template #usage="{ record }">
+          <span>{{
+            record.forecast_method === 'settlement_average' ? '—' : record.estimated_usage
+          }}</span>
+        </template>
         <template #unit_price="{ record }">
-          <span>¥{{ record.unit_price }}/套</span>
+          <span>{{
+            record.forecast_method === 'settlement_average' ? '—' : '¥' + record.unit_price + '/套'
+          }}</span>
         </template>
         <template #amount="{ record }">
           <span class="forecast-amount">{{ formatCurrency(record.forecast_amount) }}</span>
         </template>
         <template #method="{ record }">
           <span class="method-tag" :class="'method-' + record.forecast_method">
-            {{ methodLabel(record.forecast_method) }}
+            {{ methodLabel(record.forecast_method)
+            }}{{ record.seasonal_factor && record.seasonal_factor !== 1 ? '·同比' : '' }}
           </span>
         </template>
         <template #active="{ record }">
@@ -311,6 +328,7 @@ import {
 
 import KeywordAutoComplete from '@/components/KeywordAutoComplete.vue'
 import DataTable, { type DataTableColumn } from '@/components/DataTable.vue'
+import ForecastRulesDrawer from './components/ForecastRulesDrawer.vue'
 import { formatCurrency } from '@/utils/formatters'
 import { useUserStore } from '@/stores/user'
 
@@ -364,6 +382,7 @@ const readiness = ref<DataReadiness | null>(null)
 
 // 弹框状态
 const showConfigModal = ref(false)
+const showRulesDrawer = ref(false)
 const showProgressModal = ref(false)
 const configModalLoading = ref(false)
 const progressPercent = ref(0)
@@ -496,7 +515,7 @@ const columns: DataTableColumn[] = [
   {
     key: 'estimated_usage',
     title: '估算月用量',
-    dataIndex: 'estimated_usage',
+    slotName: 'usage',
     width: 76,
     defaultVisible: true,
   },
@@ -548,6 +567,9 @@ const methodLabel = (m: string) => {
   const map: Record<string, string> = {
     historical_hold: '历史保持',
     moving_average: '移动平均',
+    amount_average: '金额平均',
+    amount_hold: '金额保持',
+    settlement_average: '结算平均',
     cold_start: '冷启动',
     trimmed: '截断修正',
     dormant: '休眠',
@@ -1113,9 +1135,16 @@ onUnmounted(() => {
   color: #9d174d;
 }
 
-.method-moving_average {
+.method-moving_average,
+.method-amount_average,
+.method-amount_hold {
   background: #dbeafe;
   color: #1e40af;
+}
+
+.method-settlement_average {
+  background: #ede9fe;
+  color: #5b21b6;
 }
 
 .method-dormant {

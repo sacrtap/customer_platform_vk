@@ -102,17 +102,24 @@ def _month_day(months_ago: int, day: int) -> date:
 
 @pytest.fixture(scope="function")
 def forecast_customers(db_session: Session):
-    """造 3 个客户：A 活跃（3 月用量 + 当月不完整数据）、B 活跃（基线月）、C 休眠"""
-    ids = [960001, 960002, 960003]
-    for cid, name in zip(ids, ("预测测试_A", "预测测试_B", "预测测试_C")):
+    """造 5 个客户：A 活跃（8 个用量月过季节门槛）、B 活跃（基线月）、C 休眠、D 内部、E stale 设备"""
+    ids = [960001, 960002, 960003, 960004, 960005]
+    rows_meta = (
+        (960001, "预测测试_A", "正式账号"),
+        (960002, "预测测试_B", "正式账号"),
+        (960003, "预测测试_C", "正式账号"),
+        (960004, "预测测试_内部", "内部账号"),
+        (960005, "预测测试_E", "正式账号"),
+    )
+    for cid, name, acct in rows_meta:
         db_session.execute(
             text("""
             INSERT INTO customers (id, company_id, name, account_type,
                                    settlement_cycle, settlement_type,
                                    created_at, updated_at)
-            VALUES (:id, :cid, :name, 'enterprise', 'monthly', 'prepaid', NOW(), NOW())
+            VALUES (:id, :cid, :name, :acct, 'monthly', 'prepaid', NOW(), NOW())
             """),
-            {"id": cid, "cid": cid, "name": name},
+            {"id": cid, "cid": cid, "name": name, "acct": acct},
         )
 
     # 基线月 = 当前 CST 月上一月（当月进行中且有更早数据 → 回退）
@@ -122,10 +129,21 @@ def forecast_customers(db_session: Session):
         (ids[0], _month_day(3, 10), "L", 100),
         (ids[0], _month_day(2, 10), "L", 200),
         (ids[0], _month_day(1, 10), "L", 300),
+        # A：更早 4 个月 + 去年同月（凑 ≥6 可用月；去年同月用量翻倍 → 当前月因子 ≠1）
+        (ids[0], _month_day(4, 10), "L", 100),
+        (ids[0], _month_day(5, 10), "L", 100),
+        (ids[0], _month_day(6, 10), "L", 100),
+        (ids[0], _month_day(7, 10), "L", 100),
+        (ids[0], _month_day(12, 10), "L", 300),
         # 当前进行中的月：不参与基线（999 若被计入，估算会明显偏离 233）
         (ids[0], date(today.year, today.month, min(today.day, 5)), "L", 999),
         (ids[1], _month_day(1, 15), "N", 50),
         (ids[2], _month_day(6, 20), "L", 1),
+        # 内部账号：订单量巨大但无金额 → 单价补齐会虚增，必须被排除
+        (ids[3], _month_day(1, 10), "L", 30000),
+        # E：活跃（L 基线月），N 设备仅去年同月 6 单 → 应回退自身历史 180 元而非 peers 均值
+        (ids[4], _month_day(1, 10), "L", 10),
+        (ids[4], _month_day(12, 10), "N", 6),
     ]
     for cid, day, dev, orders in rows:
         db_session.execute(
@@ -152,7 +170,7 @@ def forecast_customers(db_session: Session):
 async def test_forecast_algorithm_and_counts(
     test_client, auth_headers, forecast_customers, mock_cache
 ):
-    """加权移动平均 233、当月 999 不参与、active/total 分离、休眠 0 元"""
+    """金额优先:缺金额月用 单价×用量 补齐;当月 999 不参与;active/total 分离"""
     request, response = await test_client.get(
         "/api/v1/analytics/consumption/forecast?force_refresh=true", headers=auth_headers
     )
@@ -161,7 +179,11 @@ async def test_forecast_algorithm_and_counts(
     forecasts = {(f["customer_id"], f["device_type"]): f for f in data["forecasts"]}
 
     a = forecasts[(960001, "L")]
-    assert a["estimated_usage"] == 233  # (300*3 + 200*2 + 100*1) / 6，当月 999 排除
+    # 月金额 = orders×14.5 → 1450/2900/4350,3:2:1 加权 = 3383.33(不是先平均用量再乘单价)
+    # 当前月日历因子 = 4350 / (18850/8) = 1.8462 → 3383.33 × 1.8462 = 6246.15
+    assert a["forecast_amount"] == 6246.15
+    assert a["seasonal_factor"] == 1.85
+    assert a["estimated_usage"] == 233  # (300*3 + 200*2 + 100*1) / 6,查看用
     assert a["forecast_method"] == "moving_average"
     assert a["is_active"] is True
 
@@ -174,10 +196,32 @@ async def test_forecast_algorithm_and_counts(
     assert c["forecast_amount"] == 0
     assert c["forecast_method"] == "dormant"
 
+    # 内部账号不进入预测宇宙：无论订单量多大都不出现
+    assert (960004, "L") not in forecasts
+
+    # E：stale 设备回退自身近 12 月历史（6 单 × 30 = 180），不是 peers 月均
+    e_n = forecasts[(960005, "N")]
+    assert e_n["forecast_amount"] == 180.0
+    assert e_n["forecast_method"] == "historical_hold"
+    assert forecasts[(960005, "L")]["forecast_amount"] == 145.0
+
+    # 明细随所选月：offset 6 的日历月因子 = 1450/2356.25 = 0.6154
+    today = cst_today()
+    low_cal = (today.month - 6 - 1) % 12 + 1
+    _, sel = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast?force_refresh=true&month={low_cal}",
+        headers=auth_headers,
+    )
+    a_sel = {(f["customer_id"], f["device_type"]): f for f in sel.json["data"]["forecasts"]}[
+        (960001, "L")
+    ]
+    assert a_sel["forecast_amount"] == 2082.05
+    assert a_sel["forecast_amount"] != a["forecast_amount"]
+
     summary = data["summary"]
-    assert summary["active_customer_count"] == 2
-    assert summary["total_customer_count"] == 3
-    assert summary["total_forecast"] == round(233 * 14.5, 2) + round(50 * 30.0, 2)
+    assert summary["active_customer_count"] == 3
+    assert summary["total_customer_count"] == 4
+    assert summary["total_forecast"] == round(6246.15 + 1500 + 145 + 180, 2)
 
 
 @pytest.mark.asyncio
@@ -216,3 +260,14 @@ async def test_forecast_trend_24_months_cross_year(
     assert trend[0]["month"] == f"{year}-01"
     # 序列跨年：2026-01 到 2028-07 至少两个年份
     assert len({item["month"][:4] for item in trend}) >= 2
+
+    # 日历月因子：当前月 ≠ 无历史月 ≠ 低用量月（base 合计 5208.33）
+    by_month = {item["month"]: item for item in trend}
+    cur = by_month[f"{today.year}-{today.month:02d}"]
+    assert cur["forecast"] == 8071.15
+    low_cal = (today.month - 6 - 1) % 12 + 1
+    low_year = today.year if low_cal >= today.month else today.year + 1
+    assert by_month[f"{low_year}-{low_cal:02d}"]["forecast"] == 3907.05
+    absent_cal = (today.month + 2) % 12 + 1
+    absent_year = today.year if absent_cal >= today.month else today.year + 1
+    assert by_month[f"{absent_year}-{absent_cal:02d}"]["forecast"] == 5208.33

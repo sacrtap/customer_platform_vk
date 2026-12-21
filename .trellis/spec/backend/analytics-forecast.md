@@ -4,10 +4,26 @@
 
 ## Scope / Trigger
 
-- 触发：预测消费页面 MVP 实现（替代旧"预测回款"）
-- 关键决策：预测回款 → 预测消费；基于用量（order_count）× 单价矩阵估算
-- 算法：基线 = 最新完整 CST 月；取基线月及前 2 月的客户×设备月用量做 3:2:1 加权移动平均；
-  仅 1 月数据 → 保持；窗口内无记录但历史欠活跃 → 冷启动；休眠客户保留 0 元行
+- 触发：预测消费（替代旧"预测回款"）
+- 关键决策：金额优先——先用真实消费金额（`total_cost`），缺失月份才用「用量 × 单价矩阵」补齐
+- 宇宙：仅 `account_type == "正式账号"`（与客户管理/余额页口径一致；内部账号/客户测试账号不参与预测）
+- 算法（v4）：
+  - 基线 = 最新完整 CST 月；窗口 = 基线月及前 2 个完整月
+  - 客户×设备月金额 = `total_cost > 0 ? total_cost : order_count × 单价`
+  - 基准金额 = 窗口内月金额 3:2:1 加权平均（金额先算再平均，不是先平均用量再乘单价）
+  - 仅 1 个月有金额 → 保持该月（`amount_hold` / `historical_hold`）
+  - 窗口无该设备用量 → 回退**自身近 12 月**月金额（补齐口径；单月 hold / 多月均值），仍无才 peers 冷启动
+  - 季节因子：近 12 月窗口（anchor-11..anchor）**≥6 个有用量月**（`MIN_SEASONAL_MONTHS`）即生成；
+    全窗口统一「用量×单价」口径（单价在比值中约掉 → 纯用量季节性）；
+    因子 = 该日历月补齐额 / 可用月均值，clamp 0.5~2；**日历月键**（任意未来月含第 13 个月复用同日历月因子）；
+    缺数据日历月因子 1.0；字段 `seasonal_factor`
+  - 明细目标月 = 所选 `month`（未选 = 当前 CST 月）；summary 透传 month 自动跟随
+  - 客户活跃但该设备窗口与近 12 月均零用量 → 同设备×消费等级真实月均金额冷启动
+  - 从无消费记录但有已确认结算单的客户 → 近 3 月结算净额加权平均兜底（`device_type="结算"`，无季节因子）
+  - 休眠客户（窗口内无用量）保留 0 元行
+  - 截断：**真实锚定行不削顶**（真实历史金额是事实）；纯估算行（含自身历史回退）与冷启动行按
+    `3×P95（同设备真实月金额）` 截断，设备无真实月时回退 `3×P95（同设备估算月金额）`
+  - 当前月整月预测 ≥ 当月已发生额（summary 与趋势同规则）
 
 ## Signatures
 
@@ -67,8 +83,9 @@ class ForecastUnitPrice(Base):  # 直接继承 Base，非 BaseModel
 consumption_forecast_unit_prices: dict = {"L": 14.5, "N": 30.0, "X": 30.0}
 ```
 
-- 用户提供的可靠全年均值（元/套）
-- **勿用 `DailyConsumption.total_cost`** 校准单价——开发环境计费规则不可靠，该字段不可信
+- 用户提供的可靠全年均值（元/套），仅用于**金额缺失月**的补齐
+- 金额口径：`total_cost > 0` 直接取真实金额；为 0 的月份再用 `order_count × 单价` 补齐
+  （开发环境部分历史 `total_cost` 不可靠，故不能无条件信任；但对有金额的月份优先用真实值）
 - 正确用量口径 = `order_count`（套数），非 `total_floor_count`（楼层）
 
 ### forecast 响应
@@ -79,8 +96,8 @@ consumption_forecast_unit_prices: dict = {"L": 14.5, "N": 30.0, "X": 30.0}
     "customer_id": 1, "company_id": "C001", "customer_name": "客户A",
     "device_type": "L",
     "estimated_usage": 100, "unit_price": 14.5, "forecast_amount": 1450.0,
-    "forecast_method": "moving_average|historical_hold|cold_start|trimmed|dormant",
-    "is_active": true, "consume_level": "C1"
+    "forecast_method": "amount_average|amount_hold|moving_average|historical_hold|settlement_average|cold_start|trimmed|dormant",
+    "is_active": true, "consume_level": "C1", "seasonal_factor": 1.0
   }],
   "summary": {
     "total_forecast": 145000.0, "actual_this_month": 80043.0,
@@ -101,7 +118,8 @@ consumption_forecast_unit_prices: dict = {"L": 14.5, "N": 30.0, "X": 30.0}
 ```
 
 - **已结束的自然月恒为实盘**（`is_actual=true`，无数据时 `actual=null`、`forecast=0`），不把未来预测值画到过去月
-- 当月：`is_actual = actual > 0`（整月预测柱 + 累计实盘线）；未来月 `forecast` 统一用 `_estimate_future_consumption()`（与 summary.total_forecast 一致）
+- 当月：`is_actual = actual > 0`（整月预测柱 + 累计实盘线）；当月与未来月的 `forecast` 都来自
+  `_forecast_month_totals(months)` = Σ(活跃客户基准金额 × 该月季节因子)，当月值 = `summary.total_forecast`
 - `forecast_months` 从**当前 CST 月**起算 N 个月（最多 24，可跨年），趋势起点按 `apply_to` 取 1 月或当前月；该参数**不影响 forecast 明细行数**
 - 明细是「未来每月」的估算，`year/month` 只影响实盘与筛选，不做行截断
 - ⚠️ 旧 `_estimate_month_consumption`（全部原始 order_count × 单价）与 summary 口径差 15 倍，已被移除——预测值必须口径统一
@@ -131,27 +149,41 @@ consumption_forecast_unit_prices: dict = {"L": 14.5, "N": 30.0, "X": 30.0}
 
 | Condition | Behavior |
 |-----------|----------|
-| 无消费数据（`_get_latest_usage_month` 返回 None） | forecast 返回 `[]`，readiness 返回 months=0/low |
-| 冷启动客户（窗口内无用量但历史有记录，且恰有消费等级数据） | 同 device_type + consume_level 月均，缺失该组合时退到同 device_type 月均，method=cold_start |
-| 离群（估算 > 3×同设备月总量中位数） | 截断到 3×中位数，method=trimmed |
-| 休眠客户（窗口内用量为 0） | is_active=false，forecast_amount=0，method=dormant，保留明细行 |
-| 冷启动后又被截断 | method 仍为 cold_start（优先级：cold_start > trimmed > moving_average/historical_hold） |
+| 消费表全空（`_get_latest_usage_month` 返回 None） | 锚点回退到上一完整月；仅有结算单的客户可出现 `结算` 行，否则 `[]` |
+| 金额缺失月（`total_cost=0` 且有 `order_count>0`） | 该月金额 = `order_count × 单价`，method=`moving_average`/`historical_hold` |
+| 近 12 月窗口 ≥6 个有用量月 | 季节因子 = 该日历月用量×单价 / 可用月均值（clamp 0.5~2），日历月键；<6 月或该日历月无数据 → 1.0 |
+| 从无消费记录但有已确认结算单 | 近 3 月净额加权平均，`device_type="结算"`、`estimated_usage=0`、`unit_price=0`，method=`settlement_average` |
+| 休眠客户（窗口内无用量金额） | is_active=false，forecast_amount=0，method=dormant，保留明细行 |
+| 活跃客户该设备窗口零用量、近 12 月有历史 | 回退自身近 12 月补齐额（单月 hold / 多月均值），method=historical_hold/moving_average，受 3×P95 约束 |
+| 活跃客户该设备窗口与近 12 月均零用量（有消费等级） | 同 device_type + consume_level 真实月均金额，缺失该组合时退到同 device_type 真实月均（再退估算均值），method=cold_start |
+| 纯估算行（该客户×设备窗口内无任何真实金额） | 单价补齐参与加权；基准 > cap 时截断，method=trimmed |
+| 离群上限 | `3×P95（同设备真实月金额）`；设备无真实月 → `3×P95（同设备估算月金额）` |
+| 真实锚定行（窗口内 ≥1 个月真实金额） | **不截断**，method=amount_average/amount_hold（不降级为 trimmed） |
+| 非正式账号（内部账号/客户测试账号） | 不进入预测宇宙（查询 B 与结算兜底均过滤），不计入覆盖客户数 |
+| 当前月（CST）整月预测 < 已发生额 | 取已发生额：`max(模型合计, 本月实盘)`，summary 与趋势同规则；选中历史月不地板 |
+| 冷启动后又被截断 | method 仍为 cold_start（优先级：cold_start > trimmed > amount_average/amount_hold/moving_average/historical_hold） |
 | 最新数据月 = 当前月 | 存在更早数据时基线回退到上一月（避免半月用量当整月基线） |
+| 明细/汇总选中月份 | 明细与 summary.total_forecast 取所选月日历因子；趋势逐月取日历因子；选中历史月不做本月地板 |
 
 ## Good/Base/Bad Cases
 
-- Good: 活跃客户 3 月用量 100/200/300（越近越大）→ 233 套，method=moving_average, is_active=true
-- Base: 冷启动客户 0 套 + consume_level=C2 → 用 L/C2 均值, method=cold_start
-- Bad: 冷启动客户被误标为 trimmed（修复前 bug：用替换后的 orders 判断导致冷启动优先于截断丢失）
+- Good: 活跃客户 3 月金额 1000/2000/3000（越近越大，cost 均为真实值）→ 2333.33 元，method=amount_average
+- Base: 冷启动客户窗口内无 L 用量但 consume_level=C2 → 用 (L,C2) 真实月均金额，method=cold_start
+- Bad: 先平均用量再乘单价（233 套 × 14.5 = 3378.5）——金额口径应为 1450/2900/4350 加权得 3383.33
+- Bad: 用中位数截断（3×median）——L 设备中位数 1,305 时 cap=3,915，会把乐有家等真实大客户砍到 3,915，总额腰斩
+- Good: 客户 8 个用量月（去年同月翻倍）→ 当前月因子 1.85，base 3383.33 → 6246.15；选低用量月 → 2082.05
+- Bad: 季节 profile 用 real 优先口径——真实账单单价低于矩阵时，补齐月被系统性高估，把价格口径差误读成季节性
+- Bad: 活跃客户一年前只用过 6 单的设备给 peers 月均（19,861）——应回退自身历史 180 元
 
 ## Tests Required
 
 - `tests/test_analytics_service.py`:
-  - TestForecastConsumption: 加权移动平均 / 单月保持 / 休眠 0 元 / 冷启动 / 截断 / forecast_months 不截断明细 / no_data
-  - TestGetForecastSummary: active 与 total 分离、实盘月与环比按自然月
-  - TestGetForecastTrend: mixed（当月实盘+未来预测）/ 24 月跨年 / forecast_until / future_only / no_data
+  - TestForecastConsumption: 金额加权 / 单价补齐 / 单月保持 / 休眠 0 元 / 冷启动 / 自身历史回退先于冷启动 / 估算行 3×P95 截断 / 真实大客户不截断 / 结算兜底 / 12 月用量季节因子 / 门槛 6 与缺月 1.0 / 明细随所选月 / 口径不变性（真实金额乘 k 因子不变） / forecast_months 不截断明细 / no_data（6 次 mock 序列）
+  - TestGetForecastSummary: active 与 total 分离、本月地板（模型合计 < 实盘取实盘）、选中历史月不地板
+  - TestGetForecastTrend: mixed（patch `_forecast_month_totals`，未来月逐月取值）/ 24 月跨年 / forecast_until / future_only / 当月地板 / 日历月键（2027-12 复用 12 月因子） / no_data
   - TestGetDataReadiness: no_data / one_month
-- `tests/integration/test_forecast_api.py`（真实 PG）：算法口径 233、当月不完整数据排除、active 2/total 3、休眠行、forecast_months 不截断、24 月跨年序列
+- `tests/integration/test_forecast_api.py`（真实 PG）：金额优先加权 3383.33 × 当前月因子 1.85 = 6246.15、选低用量月 2082.05、当月不完整数据排除、active 3/total 4、休眠行、内部账号排除、stale 设备自身历史 180、forecast_months 不截断、24 月跨年序列 + 日历月因子三值对照
+- 结算兜底目前仅单测覆盖（集成夹具需造 Invoice 数据，未加）
 - 断言点：forecast_method 优先级、estimated_usage、is_active、口径一致性（trend 未来月 = summary.total_forecast）
 
 ## Wrong vs Correct
@@ -179,7 +211,7 @@ elif original_orders > 0 and capped_orders != orders:
 ## 前端契约（`frontend/src/api/analytics.ts`）
 
 ```typescript
-export interface ConsumptionForecast { ... forecast_method: 'moving_average'|'historical_hold'|'cold_start'|'trimmed'|'dormant', is_active, estimated_usage, unit_price, forecast_amount, row_id? ... }
+export interface ConsumptionForecast { ... forecast_method: 'amount_average'|'amount_hold'|'moving_average'|'historical_hold'|'settlement_average'|'cold_start'|'trimmed'|'dormant', is_active, estimated_usage, unit_price, forecast_amount, seasonal_factor?, row_id? ... }
 // row_id = `${customer_id}-${device_type}`，同客户多设备行的表格 row-key
 export interface ForecastSummary { total_forecast, actual_this_month, month_over_month_change, active_customer_count, total_customer_count, confidence }
 export interface ForecastTrendItem { month, actual: number|null, forecast, is_actual }

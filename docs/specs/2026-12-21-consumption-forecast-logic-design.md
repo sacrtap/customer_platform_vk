@@ -1,3 +1,15 @@
+> 归档来源：根目录 `FORECAST_LOGIC_PLAN.md`（2026-12-21 移入归档，原件已删除）
+
+**创建日期**: 2026-12-21
+**状态**: 已实现（v1；基线与截断口径已被 v2/v3 取代，见下）
+**相关模块**: 客户分析-预测消费（`backend/app/services/analytics.py`、`frontend/src/views/analytics/Forecast.vue`）
+
+> **核实与取代说明**（2026-12-21 对照实现核实）：
+> - 仍生效：最新完整 CST 月锚点、3:2:1 加权、休眠 0 元行与覆盖客户分母、跨年趋势与 forecast_months 语义、汇总当月实盘口径、row_id 合成键。
+> - 被 v2（`2026-12-21-consumption-forecast-amount-design.md`）取代：基线由「用量×单价」改为金额优先（真实金额优先、缺金额月单价补齐）。
+> - 被 v3（`2026-12-21-consumption-forecast-calibration-design.md`）取代：3×月总量中位数截断改为「真实锚定行不截断、估算行 3×P95」；预测宇宙限定正式账号。
+> - 现行权威口径：`.trellis/spec/backend/analytics-forecast.md`。
+
 # 预测消费逻辑优化（forecast-logic）
 
 ## Context
