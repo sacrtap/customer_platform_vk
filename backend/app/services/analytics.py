@@ -536,10 +536,10 @@ class AnalyticsService:
     ) -> Dict[str, int]:
         """消耗分析页客户数口径：周期内有消耗的活跃客户数 + 当前筛选下客户总数
 
-        客户总数不受时间范围限制；与排行的筛选条件一致（默认账号类型筛选为正式账号，
-        即「活跃客户数 / 正式账号总数」）。mine_user_id: 数据可见性约束（服务端强制）。
+        客户总数不受时间范围限制；与排行的筛选条件一致（页面默认账号类型为正式账号、
+        仅房产客户，即「活跃客户数 / 当前筛选客户总数」）。mine_user_id: 数据可见性约束（服务端强制）。
         """
-        filters = dict(
+        filters: dict[str, Any] = dict(
             keyword=keyword,
             account_type=account_type,
             is_real_estate=is_real_estate,
