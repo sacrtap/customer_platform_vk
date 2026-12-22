@@ -270,4 +270,14 @@ async def test_forecast_trend_24_months_cross_year(
     assert by_month[f"{low_year}-{low_cal:02d}"]["forecast"] == 3907.05
     absent_cal = (today.month + 2) % 12 + 1
     absent_year = today.year if absent_cal >= today.month else today.year + 1
-    assert by_month[f"{absent_year}-{absent_cal:02d}"]["forecast"] == 5208.33
+    absent = by_month[f"{absent_year}-{absent_cal:02d}"]
+    assert absent["forecast"] == 5208.33
+    # 展示参数与预测同源：基准合计、平均因子、活跃客户数
+    assert absent["base_total"] == 5208.33
+    assert absent["season_factor"] == 1.0
+    assert absent["active_customer_count"] > 0
+    # 已结束月按实盘计，不返回预测参数
+    past = next(item for item in trend if item["month_status"] == "past")
+    assert past["base_total"] is None
+    assert past["season_factor"] is None
+    assert past["active_customer_count"] is None

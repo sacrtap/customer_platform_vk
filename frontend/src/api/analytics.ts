@@ -333,6 +333,14 @@ export interface ForecastTrendItem {
   actual: number | null
   forecast: number
   is_actual: boolean
+  /** 月份相对当前 CST 月的位置，决定 tooltip 口径文案 */
+  month_status: 'past' | 'current' | 'future'
+  /** 活跃客户基准月金额合计；已结束月为 null */
+  base_total: number | null
+  /** 按基准金额加权的平均季节因子 = 预测合计 / 基准合计；已结束月为 null */
+  season_factor: number | null
+  /** 参与预测的活跃客户数（去重客户）；已结束月为 null */
+  active_customer_count: number | null
 }
 
 export interface UnitPriceItem {

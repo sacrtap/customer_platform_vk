@@ -703,17 +703,35 @@ const initForecastChart = () => {
   const option = {
     tooltip: {
       trigger: 'axis',
+      confine: true,
+      extraCssText: 'max-width: 340px; white-space: normal;',
       axisPointer: {
         type: 'shadow',
       },
-      formatter: (params: Array<{ seriesName: string; name: string; value: number }>) => {
+      formatter: (
+        params: Array<{ seriesName: string; name: string; value: number; dataIndex: number }>
+      ) => {
+        const item = trendData.value[params[0].dataIndex]
         let html = `<div style="font-weight:600;margin-bottom:4px">${params[0].name}</div>`
         for (const p of params) {
           if (p.value !== null && p.value !== undefined) {
             html += `<div>${p.seriesName}：¥${Number(p.value).toLocaleString()}</div>`
           }
         }
-        return html
+        html += `<div style="border-top:1px solid #E5E7EB;margin:6px 0"></div>`
+        html += `<div style="font-size:12px;line-height:1.6;color:${TEXT_MUTED}">`
+        if (!item || item.month_status === 'past') {
+          html += '已结束月份按实盘消费计，不做预测'
+        } else {
+          html += '计算口径：预测 = Σ(活跃客户基准月金额 × 该月季节因子)'
+          if (item.base_total !== null && item.season_factor !== null) {
+            html += `<br>基准合计 ¥${item.base_total.toLocaleString()} · 平均因子 ${item.season_factor.toFixed(2)} · 活跃客户 ${item.active_customer_count ?? 0}`
+          }
+          if (item.month_status === 'current') {
+            html += '<br>当月整月预测不低于已发生额'
+          }
+        }
+        return `${html}</div>`
       },
     },
     legend: {

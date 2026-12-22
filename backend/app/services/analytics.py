@@ -2328,8 +2328,8 @@ class AnalyticsService:
             months.append((idx // 12, idx % 12 + 1))
             idx += 1
 
-        # 一次性计算未来各月预测总额（口径与 forecast_consumption / summary 一致）
-        future_totals = await self._forecast_month_totals(months, mine_user_id=mine_user_id)
+        # 一次性计算未来各月预测总额与展示参数（口径与 forecast_consumption / summary 一致）
+        month_details = await self._forecast_month_details(months, mine_user_id=mine_user_id)
 
         trend = []
         for y, m in months:
@@ -2356,17 +2356,21 @@ class AnalyticsService:
                 )
             actual = float((await self.db.execute(actual_stmt)).scalar() or 0)
 
+            detail = month_details.get((y, m), {})
             if (y, m) < cur:
                 # 已结束的自然月一律算实盘；无数据即 0，不把未来预测值画到过去月上
                 is_actual = True
                 forecast = actual
+                detail = {}  # 已结束月不展示预测参数
+                status = "past"
             else:
                 # 当月为部分实盘（整月预测柱 + 累计实盘线），未来月纯预测
                 is_actual = (y, m) == cur and actual > 0
-                forecast = future_totals.get((y, m), 0.0)
+                forecast = detail.get("forecast", 0.0)
                 if (y, m) == cur:
                     # 与 summary 同规则：整月预测不得低于当月已发生额
                     forecast = max(forecast, actual)
+                status = "current" if (y, m) == cur else "future"
 
             trend.append(
                 {
@@ -2374,6 +2378,10 @@ class AnalyticsService:
                     "actual": round(actual, 2) if actual > 0 else None,
                     "forecast": round(forecast, 2),
                     "is_actual": is_actual,
+                    "month_status": status,
+                    "base_total": detail.get("base_total"),
+                    "season_factor": detail.get("season_factor"),
+                    "active_customer_count": detail.get("active_customers"),
                 }
             )
 
@@ -2504,24 +2512,38 @@ class AnalyticsService:
             return "medium"
         return "low"
 
-    async def _forecast_month_totals(
+    async def _forecast_month_details(
         self, months: List[tuple], mine_user_id: Optional[int] = None
-    ) -> Dict[tuple, float]:
-        """逐月预测总额：Σ(活跃客户基准 × 该月同比季节因子)
+    ) -> Dict[tuple, Dict[str, Any]]:
+        """逐月预测明细：Σ(活跃客户基准 × 该月同比季节因子) 及展示参数
 
+        season_factor 为按基准金额加权的平均季节因子（= 预测合计 ÷ 基准合计）。
         mine_user_id: 数据可见性约束（服务端强制）。
         """
         models = await self._build_forecast_models(mine_user_id=mine_user_id)
         active_models = [m for m in models if m["is_active"]]
-        return {
-            (y, m): round(
-                sum(
-                    model["base_amount"] * model["seasonal"].get(m, 1.0) for model in active_models
-                ),
-                2,
+        base_total = round(sum(m["base_amount"] for m in active_models), 2)
+        active_customers = len({m["customer_id"] for m in active_models})
+
+        details: Dict[tuple, Dict[str, Any]] = {}
+        for y, m in months:
+            total = sum(
+                model["base_amount"] * model["seasonal"].get(m, 1.0) for model in active_models
             )
-            for (y, m) in months
-        }
+            details[(y, m)] = {
+                "forecast": round(total, 2),
+                "base_total": base_total,
+                "season_factor": round(total / base_total, 2) if base_total > 0 else None,
+                "active_customers": active_customers,
+            }
+        return details
+
+    async def _forecast_month_totals(
+        self, months: List[tuple], mine_user_id: Optional[int] = None
+    ) -> Dict[tuple, float]:
+        """逐月预测总额：Σ(活跃客户基准 × 该月同比季节因子)"""
+        details = await self._forecast_month_details(months, mine_user_id=mine_user_id)
+        return {key: item["forecast"] for key, item in details.items()}
 
     async def _estimate_future_consumption(self, mine_user_id: Optional[int] = None) -> float:
         """估算当前 CST 月整月消费（活跃客户预测口径，与 summary 一致）

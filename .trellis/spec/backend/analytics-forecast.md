@@ -113,16 +113,24 @@ consumption_forecast_unit_prices: dict = {"L": 14.5, "N": 30.0, "X": 30.0}
 ```json
 [{
   "month": "2026-07", "actual": 80042.5, "forecast": 80042.5,
-  "is_actual": true
+  "is_actual": true, "month_status": "past|current|future",
+  "base_total": null, "season_factor": null, "active_customer_count": null
 }]
 ```
 
 - **已结束的自然月恒为实盘**（`is_actual=true`，无数据时 `actual=null`、`forecast=0`），不把未来预测值画到过去月
 - 当月：`is_actual = actual > 0`（整月预测柱 + 累计实盘线）；当月与未来月的 `forecast` 都来自
-  `_forecast_month_totals(months)` = Σ(活跃客户基准金额 × 该月季节因子)，当月值 = `summary.total_forecast`
+  `_forecast_month_details(months)` = Σ(活跃客户基准金额 × 该月季节因子)，当月值 = `summary.total_forecast`
+- `month_status` 由后端按当前 CST 月判定（`past`/`current`/`future`），前端不自行推断时区
+- `base_total` / `season_factor` / `active_customer_count` 与 `forecast` **同源**（同一次 `_build_forecast_models`）：
+  - `base_total` = 活跃模型基准金额合计；`active_customer_count` = 活跃模型按 `customer_id` 去重数
+  - `season_factor` = 预测合计 ÷ 基准合计（按基准金额加权的平均因子，含结算兜底模型的 1.0）
+  - `past` 月三者均为 `null`（实盘月不展示预测参数）
+  - 趋势图 tooltip 用这三个字段展示「计算口径 + 该月参数」；基准合计为 0 时前端省略参数行
 - `forecast_months` 从**当前 CST 月**起算 N 个月（最多 24，可跨年），趋势起点按 `apply_to` 取 1 月或当前月；该参数**不影响 forecast 明细行数**
 - 明细是「未来每月」的估算，`year/month` 只影响实盘与筛选，不做行截断
 - ⚠️ 旧 `_estimate_month_consumption`（全部原始 order_count × 单价）与 summary 口径差 15 倍，已被移除——预测值必须口径统一
+- cache key 前缀 `fctrend:v2:`：响应加字段时升版本，避免命中缺字段的旧缓存
 
 ### data-readiness 响应
 
@@ -180,7 +188,7 @@ consumption_forecast_unit_prices: dict = {"L": 14.5, "N": 30.0, "X": 30.0}
 - `tests/test_analytics_service.py`:
   - TestForecastConsumption: 金额加权 / 单价补齐 / 单月保持 / 休眠 0 元 / 冷启动 / 自身历史回退先于冷启动 / 估算行 3×P95 截断 / 真实大客户不截断 / 结算兜底 / 12 月用量季节因子 / 门槛 6 与缺月 1.0 / 明细随所选月 / 口径不变性（真实金额乘 k 因子不变） / forecast_months 不截断明细 / no_data（6 次 mock 序列）
   - TestGetForecastSummary: active 与 total 分离、本月地板（模型合计 < 实盘取实盘）、选中历史月不地板
-  - TestGetForecastTrend: mixed（patch `_forecast_month_totals`，未来月逐月取值）/ 24 月跨年 / forecast_until / future_only / 当月地板 / 日历月键（2027-12 复用 12 月因子） / no_data
+  - TestGetForecastTrend: mixed（patch `_forecast_month_details`，未来月逐月取值 + 月份状态/参数断言）/ 24 月跨年 / forecast_until / future_only / 当月地板 / 日历月键（2027-12 复用 12 月因子） / no_data
   - TestGetDataReadiness: no_data / one_month
 - `tests/integration/test_forecast_api.py`（真实 PG）：金额优先加权 3383.33 × 当前月因子 1.85 = 6246.15、选低用量月 2082.05、当月不完整数据排除、active 3/total 4、休眠行、内部账号排除、stale 设备自身历史 180、forecast_months 不截断、24 月跨年序列 + 日历月因子三值对照
 - 结算兜底目前仅单测覆盖（集成夹具需造 Invoice 数据，未加）
@@ -214,7 +222,9 @@ elif original_orders > 0 and capped_orders != orders:
 export interface ConsumptionForecast { ... forecast_method: 'amount_average'|'amount_hold'|'moving_average'|'historical_hold'|'settlement_average'|'cold_start'|'trimmed'|'dormant', is_active, estimated_usage, unit_price, forecast_amount, seasonal_factor?, row_id? ... }
 // row_id = `${customer_id}-${device_type}`，同客户多设备行的表格 row-key
 export interface ForecastSummary { total_forecast, actual_this_month, month_over_month_change, active_customer_count, total_customer_count, confidence }
-export interface ForecastTrendItem { month, actual: number|null, forecast, is_actual }
+export interface ForecastTrendItem { month, actual: number|null, forecast, is_actual, month_status: 'past'|'current'|'future', base_total: number|null, season_factor: number|null, active_customer_count: number|null }
+// 趋势图 tooltip：金额行下方按 month_status 展示计算口径；past 只显示实盘说明，
+// current/future 显示公式 + 基准合计/平均因子/活跃客户数（current 追加当月地板说明）
 export interface DataReadiness { months_with_data, total_months_target, customer_coverage_pct, confidence, ... }
 ```
 
