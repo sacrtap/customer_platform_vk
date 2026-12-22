@@ -73,7 +73,7 @@ clean: ## 清理临时文件
 	@echo "=== 清理日志文件 ==="
 	find . -type f -name "*.log" -delete
 
-db-migrate: ## 运行数据库迁移
+db-migrate: ## 运行数据库迁移（本地等价物：deploy.sh 的 migrate 步骤 + schema 漂移校验）
 	cd backend && python -m alembic upgrade head
 	cd backend && python scripts/check_schema_drift.py
 

@@ -8,8 +8,12 @@ Create Date: 2026-12-22 10:00:00.000000
 「同一业务的 manage 码与 import/export 码分裂成两张卡」。
 
 归位目标以 scripts/seed.py 的 ALL_PERMISSIONS 为唯一定义（该文件早已按业务模块定义，
-且 --sync-permissions 会同步修订）；但生产部署（make db-migrate）只跑 alembic 不跑 seed，
-历史库因此长期停留在旧值。本迁移补齐数据层。
+seed 幂等执行时会同步修订 name/description/module）。
+
+执行路径说明：staging/production 部署（deploy/scripts/deploy.sh）会依次运行
+alembic upgrade head 与 seed，而 seed 本身也能归位，因此本迁移不是唯一的修复路径。
+它的价值在于：把归位变成显式的、在 seed 之前执行的数据契约，并覆盖只跑 alembic
+不跑 seed 的环境（本地 `make db-migrate`、CI 的 pr-checks 等）。
 
 - 只改 module（影响权限清单分组与排序），权限码、角色绑定均不变
 - 幂等：WHERE 同时限定 code 与旧值 system，重复执行或已由 seed 修正过均不生效
