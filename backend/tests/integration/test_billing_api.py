@@ -2639,6 +2639,131 @@ async def test_pricing_rule_list_dates_round_trip_to_edit(
 
 
 @pytest.mark.asyncio
+async def test_update_pricing_rule_changes_customer(
+    test_client, auth_token, db_session, pricing_rule_customer
+):
+    """编辑弹窗改「客户名称」必须真正落库，并被目标客户的冲突校验约束
+
+    回归：update_pricing_rule 的可更新字段白名单缺 customer_id，前端（PricingRuleModal
+    客户选择器）提交了却被静默丢弃，接口仍返回「更新成功」。
+    """
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    target_customer_id = _unique_customer_id(88000)
+    db_session.execute(
+        text("DELETE FROM pricing_rules WHERE customer_id = :id"), {"id": target_customer_id}
+    )
+    db_session.execute(text("DELETE FROM customers WHERE id = :id"), {"id": target_customer_id})
+    db_session.execute(
+        text(
+            """
+            INSERT INTO customers (id, company_id, name, account_type,
+                                   settlement_cycle, settlement_type,
+                                   created_at, updated_at)
+            VALUES (:id, :cid, :name, 'enterprise', 'monthly', 'prepaid', NOW(), NOW())
+            """
+        ),
+        {
+            "id": target_customer_id,
+            "cid": target_customer_id,
+            "name": f"改挂目标客户_{target_customer_id}",
+        },
+    )
+    db_session.commit()
+
+    try:
+        _request, created = await test_client.post(
+            "/api/v1/billing/pricing-rules",
+            json={
+                "customer_id": pricing_rule_customer,
+                "device_type": "Y",
+                "layer_type": "single",
+                "pricing_type": "fixed",
+                "unit_price": 10.0,
+                "effective_date": "2026-05-01",
+                "expiry_date": "2026-12-31",
+            },
+            headers=headers,
+        )
+        assert created.status == 201, created.json
+        rule_id = created.json["data"]["id"]
+
+        # 改挂到另一个客户：单价与客户一起提交，客户必须落库
+        _request, updated = await test_client.put(
+            f"/api/v1/billing/pricing-rules/{rule_id}",
+            json={
+                "customer_id": target_customer_id,
+                "device_type": "Y",
+                "layer_type": "single",
+                "pricing_type": "fixed",
+                "unit_price": 10.0,
+                "effective_date": "2026-05-01",
+                "expiry_date": "2026-12-31",
+            },
+            headers=headers,
+        )
+        assert updated.status == 200, updated.json
+
+        stored = db_session.execute(
+            text("SELECT customer_id FROM pricing_rules WHERE id = :id"), {"id": rule_id}
+        ).scalar()
+        assert stored == target_customer_id
+
+        # 列表归属跟随：只能在新客户下查到
+        _request, listed = await test_client.get(
+            "/api/v1/billing/pricing-rules",
+            params={"customer_id": target_customer_id},
+            headers=headers,
+        )
+        assert listed.status == 200
+        assert any(r["id"] == rule_id for r in listed.json["data"]["list"])
+
+        _request, old_listed = await test_client.get(
+            "/api/v1/billing/pricing-rules",
+            params={"customer_id": pricing_rule_customer},
+            headers=headers,
+        )
+        assert old_listed.status == 200
+        assert all(r["id"] != rule_id for r in old_listed.json["data"]["list"])
+
+        # 目标客户已有重叠规则时，改挂必须被拒绝且不落库
+        _request, conflict_rule = await test_client.post(
+            "/api/v1/billing/pricing-rules",
+            json={
+                "customer_id": pricing_rule_customer,
+                "device_type": "Y",
+                "layer_type": "single",
+                "pricing_type": "fixed",
+                "unit_price": 20.0,
+                "effective_date": "2026-06-01",
+                "expiry_date": "2026-12-31",
+            },
+            headers=headers,
+        )
+        assert conflict_rule.status == 201, conflict_rule.json
+        second_rule_id = conflict_rule.json["data"]["id"]
+
+        _request, rejected = await test_client.put(
+            f"/api/v1/billing/pricing-rules/{second_rule_id}",
+            json={"customer_id": target_customer_id},
+            headers=headers,
+        )
+        assert rejected.status == 400
+        assert rejected.json["code"] == 40001
+
+        still_old = db_session.execute(
+            text("SELECT customer_id FROM pricing_rules WHERE id = :id"), {"id": second_rule_id}
+        ).scalar()
+        assert still_old == pricing_rule_customer
+    finally:
+        db_session.execute(
+            text("DELETE FROM pricing_rules WHERE customer_id IN (:a, :b)"),
+            {"a": pricing_rule_customer, "b": target_customer_id},
+        )
+        db_session.execute(text("DELETE FROM customers WHERE id = :id"), {"id": target_customer_id})
+        db_session.commit()
+
+
+@pytest.mark.asyncio
 async def test_pricing_rule_list_returns_company_id(
     test_client, auth_token, db_session, pricing_rule_customer
 ):

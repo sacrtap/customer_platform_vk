@@ -1190,8 +1190,9 @@ class PricingService:
                     exclude_id=rule_id,
                 )
 
-        # 可更新字段
+        # 可更新字段（白名单缺字段 = 静默丢弃：前端已提交却返回“更新成功”但未落库）
         updatable = [
+            "customer_id",
             "device_type",
             "layer_type",
             "pricing_type",
