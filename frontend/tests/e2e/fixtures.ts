@@ -34,6 +34,8 @@ export const test = base.extend<{
       // Arco Design 输入框使用 field 属性而不是 name
       await page.fill('input[field="username"], input[type="text"]', 'admin')
       await page.fill('input[field="password"], input[type="password"]', 'admin123')
+      // 勾选「记住我」：勾选后 token 才写入 localStorage，storageState 才能保存并复用登录态
+      await page.locator('label.arco-checkbox', { hasText: '记住我' }).click()
       await page.click('button[type="submit"], button:has-text("登录")')
       // 增加超时时间到 60s，等待登录成功跳转
       await page.waitForURL('/', { timeout: 60000, waitUntil: 'domcontentloaded' })

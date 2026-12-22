@@ -12,27 +12,51 @@ export interface UserInfo {
   last_login_at?: string
 }
 
+// 登录页「记住我」决定登录态介质：勾选 → localStorage（跨浏览器会话保留）；
+// 否则 sessionStorage（关闭浏览器即失效）。两者互斥写入。
+function readAuth(key: string): string | null {
+  return localStorage.getItem(key) ?? sessionStorage.getItem(key)
+}
+
+function writeAuth(key: string, value: string, persist: boolean) {
+  const target = persist ? localStorage : sessionStorage
+  const stale = persist ? sessionStorage : localStorage
+  target.setItem(key, value)
+  stale.removeItem(key)
+}
+
+function removeAuth(key: string) {
+  localStorage.removeItem(key)
+  sessionStorage.removeItem(key)
+}
+
 export const useUserStore = defineStore('user', () => {
   const token = ref<string>('')
   const refreshToken = ref<string>('')
   const userInfo = ref<UserInfo | null>(null)
   const permissions = ref<Set<string>>(new Set())
 
-  function setToken(newToken: string, newRefreshToken: string) {
+  function setToken(newToken: string, newRefreshToken: string, persist = true) {
     token.value = newToken
     refreshToken.value = newRefreshToken
-    localStorage.setItem('access_token', newToken)
-    localStorage.setItem('refresh_token', newRefreshToken)
+    writeAuth('access_token', newToken, persist)
+    writeAuth('refresh_token', newRefreshToken, persist)
   }
 
+  // 会话级登录（未勾选记住我）时，用户信息与权限也留在 sessionStorage，
+  // 避免关闭浏览器后 localStorage 残留可读的用户资料
   function setUserInfo(info: UserInfo) {
     userInfo.value = info
-    localStorage.setItem('user_info', JSON.stringify(info))
+    writeAuth('user_info', JSON.stringify(info), localStorage.getItem('access_token') !== null)
   }
 
   function setPermissions(perms: string[]) {
     permissions.value = new Set(perms)
-    localStorage.setItem('user_permissions', JSON.stringify(perms))
+    writeAuth(
+      'user_permissions',
+      JSON.stringify(perms),
+      localStorage.getItem('access_token') !== null
+    )
   }
 
   function hasPermission(code: string): boolean {
@@ -48,17 +72,17 @@ export const useUserStore = defineStore('user', () => {
     refreshToken.value = ''
     userInfo.value = null
     permissions.value = new Set()
-    localStorage.removeItem('access_token')
-    localStorage.removeItem('refresh_token')
-    localStorage.removeItem('user_permissions')
-    localStorage.removeItem('user_info')
+    removeAuth('access_token')
+    removeAuth('refresh_token')
+    removeAuth('user_permissions')
+    removeAuth('user_info')
   }
 
   function initFromStorage() {
-    const storedToken = localStorage.getItem('access_token')
-    const storedRefresh = localStorage.getItem('refresh_token')
-    const storedPerms = localStorage.getItem('user_permissions')
-    const storedUserInfo = localStorage.getItem('user_info')
+    const storedToken = readAuth('access_token')
+    const storedRefresh = readAuth('refresh_token')
+    const storedPerms = readAuth('user_permissions')
+    const storedUserInfo = readAuth('user_info')
     if (storedToken) {
       token.value = storedToken
     }

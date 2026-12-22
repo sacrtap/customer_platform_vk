@@ -17,6 +17,9 @@
   `baseURL: 'http://localhost:5173'`，本地跑前需 `npx vite preview --port 5173`
 - 登录态由 `global-setup.ts` 注入 `tests/e2e/.auth/admin.json`（storageState）；
   `fixtures.ts` 的 `authenticatedPage` fixture 自动复用它
+- E2E 登录流程（`global-setup.ts` / `fixtures.ts` / `test-helpers.ts`）**必须勾选「记住我」**：
+  未勾选时 token 落在 `sessionStorage`，而 Playwright `storageState` 只保存
+  `localStorage` + cookie，复用时会全部变成未登录
 - 改前端源码后必须 `npm run build` 重建 `dist`——`vite preview` 服务的是 `dist/`，
   不重建跑的是旧产物
 - 跑前清 `rm -rf tests/e2e/.auth tests/e2e/test-results`，避免残留 storageState

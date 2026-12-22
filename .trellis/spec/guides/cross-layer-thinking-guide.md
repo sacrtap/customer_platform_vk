@@ -1479,3 +1479,49 @@ HTTP 400
 
 用**真实组件**挂载断言渲染文本（`percentage=0.3` → 文本 `30%`），不要只测表达式；
 只测 `Math.round(x*100)` 永远发现不了「Arco 内部再乘 100」。
+
+---
+
+## 登录态存储介质 ↔ 全部读取点 / E2E storageState（`localStorage` ↔ `sessionStorage`）
+
+[来源: 2026-12-22 — 登录页「记住我」勾选与不勾选行为完全一致，用户判定功能无效]
+
+### 模式识别
+
+登录态从「只存 `localStorage`」升级为「按记住我选择介质」时，存储层只是一个入口，
+**读取方分散在多个层**：
+
+- `stores/user.ts`：`setToken` / `setUserInfo` / `setPermissions` / `initFromStorage` / `logout`
+- `api/index.ts`：请求拦截器取 token、`doRefreshToken` 读 refresh token 并写回、
+  刷新失败清理
+- 路由守卫：只用 store，不用改
+- E2E：Playwright `storageState` **只保存 localStorage + cookie，不保存
+  sessionStorage**，登录辅助必须显式勾选「记住我」
+
+只改 store 的写入、漏掉拦截器读取，表现是「登录成功但下一个请求 401 / 莫名掉登录」；
+漏掉 E2E，CI 全量用例变成未登录。
+
+### 语义与实现约定
+
+- 勾选「记住我」→ `localStorage`（跨浏览器会话；配合 refresh token 决定免登录时长）
+- 未勾选 → `sessionStorage`（关闭浏览器即失效，刷新页面仍有效）
+- `access_token` / `refresh_token` / `user_info` / `user_permissions` **同介质写入**，
+  否则退出登录后 `localStorage` 仍残留可读用户资料
+- 读取统一口径：`localStorage.getItem(key) ?? sessionStorage.getItem(key)`；
+  refresh 后新 token **写回原介质**，否则一次刷新就把会话级登录升级为持久登录
+- 清理必须两个介质都清
+
+### Checklist: 修改登录态存储后
+
+- [ ] `grep -rn "getItem('access_token')\|getItem('refresh_token')\|setItem('access_token'" frontend/src`
+      逐点确认都走双读 / 原介质写回
+- [ ] E2E 的 `global-setup.ts`、`fixtures.ts`、`test-helpers.ts` 登录流程点击「记住我」，
+      保证 storageState 能捕获 token
+- [ ] 单测覆盖两种选择：勾选 → localStorage 有、sessionStorage 无；不勾选 → 反之，
+      且清空 sessionStorage 后 `initFromStorage()` 不恢复登录
+- [ ] 用真实浏览器跑一次登录，读 `localStorage` / `sessionStorage` 确认介质
+
+### 验收口径
+
+组件测试需挂载真实 Arco 组件（`mount(Login, { global: { plugins: [ArcoVue] } })` +
+`matchMedia` polyfill），不要把 checkbox 桩掉——被桩掉的 v-model 会让测试失去意义。

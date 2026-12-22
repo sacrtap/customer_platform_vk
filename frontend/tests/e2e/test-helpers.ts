@@ -300,6 +300,8 @@ export async function uiLogin(page: Page): Promise<void> {
     await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
     await page.fill('input[field="username"], input[type="text"]', TEST_CONFIG.adminUsername)
     await page.fill('input[field="password"], input[type="password"]', TEST_CONFIG.adminPassword)
+    // 勾选「记住我」：勾选后 token 才写入 localStorage，storageState 才能保存并复用登录态
+    await page.locator('label.arco-checkbox', { hasText: '记住我' }).click()
     await page.click('button[type="submit"], button:has-text("登录")')
     await page.waitForURL(/\/$|\/customers/, { timeout: 30000, waitUntil: 'domcontentloaded' })
   }

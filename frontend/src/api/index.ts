@@ -22,9 +22,11 @@ function onRefreshed(token: string) {
 // 清除等待队列并跳转登录
 function onRefreshFailed() {
   refreshSubscribers = []
-  localStorage.removeItem('access_token')
-  localStorage.removeItem('refresh_token')
-  localStorage.removeItem('user_permissions')
+  // 登录态可能落在任一介质（记住我 → localStorage；否则 sessionStorage）
+  for (const key of ['access_token', 'refresh_token', 'user_permissions', 'user_info']) {
+    localStorage.removeItem(key)
+    sessionStorage.removeItem(key)
+  }
   router.push('/login')
 }
 
@@ -36,7 +38,7 @@ function subscribeTokenRefresh(cb: (token: string) => void) {
 // 请求拦截器
 service.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('access_token')
+    const token = localStorage.getItem('access_token') ?? sessionStorage.getItem('access_token')
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -49,7 +51,8 @@ service.interceptors.request.use(
 
 // 刷新 token 函数
 async function doRefreshToken(): Promise<string> {
-  const refreshToken = localStorage.getItem('refresh_token')
+  const storedRefresh = localStorage.getItem('refresh_token')
+  const refreshToken = storedRefresh ?? sessionStorage.getItem('refresh_token')
   if (!refreshToken) {
     throw new Error('No refresh token')
   }
@@ -62,8 +65,10 @@ async function doRefreshToken(): Promise<string> {
   const res = response.data
   if (res.code === 0 && res.data?.access_token) {
     const { access_token, refresh_token: newRefreshToken } = res.data
-    localStorage.setItem('access_token', access_token)
-    localStorage.setItem('refresh_token', newRefreshToken)
+    // 写回原介质，保持「记住我」语义（会话级登录刷新后仍是会话级）
+    const authStorage = storedRefresh ? localStorage : sessionStorage
+    authStorage.setItem('access_token', access_token)
+    authStorage.setItem('refresh_token', newRefreshToken)
     return access_token
   }
 

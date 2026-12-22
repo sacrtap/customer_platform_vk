@@ -11,7 +11,7 @@ This project uses **Pinia** (Composition API style) for global state and **Vue r
 1. **Global state** → Pinia stores (auth, cross-page cache)
 2. **Page state** → Composables (filters, pagination, table data)
 3. **Component state** → `ref()` / `reactive()` inside `.vue` files (form data, modal visibility)
-4. **Persistence** → `localStorage` (token, user info, UI preferences)
+4. **Persistence** → `localStorage` / `sessionStorage`（登录态由登录页「记住我」决定介质；UI 偏好用 `localStorage`）
 
 ---
 
@@ -24,7 +24,7 @@ This project uses **Pinia** (Composition API style) for global state and **Vue r
 | Page state | Composable | `filters`, `pagination`, `balances` | `frontend/src/composables/useBalance.ts` |
 | Component state | `ref()`/`reactive()` in `.vue` | `editForm`, `modalVisible` | `frontend/src/views/customers/components/CustomerFormModal.vue` |
 | URL state | Vue Router | `route.params.id`, `route.query` | `frontend/src/composables/useCustomerDetail.ts:52` |
-| Persistence | `localStorage` | `access_token`, `prototype-sidebar-collapsed` | `frontend/src/stores/user.ts:25` |
+| Persistence | `localStorage` / `sessionStorage` | 登录态（记住我 → `localStorage`，否则 → `sessionStorage`）、`prototype-sidebar-collapsed` | `frontend/src/stores/user.ts` |
 
 ---
 
@@ -47,9 +47,10 @@ export const useUserStore = defineStore('user', () => {
   const permissions = ref<Set<string>>(new Set())
 
   // Actions (plain functions)
-  function setToken(newToken: string, newRefreshToken: string) {
+  function setToken(newToken: string, newRefreshToken: string, persist = true) {
     token.value = newToken
-    localStorage.setItem('access_token', newToken)
+    // persist=false → sessionStorage（未勾选记住我）
+    writeAuth('access_token', newToken, persist)
     // ...
   }
 
@@ -166,14 +167,22 @@ try {
 
 ---
 
-## Persistence (localStorage)
+## Persistence (localStorage / sessionStorage)
+
+**登录态介质契约**：登录页「记住我」勾选 → `localStorage`（跨浏览器会话）；
+未勾选 → `sessionStorage`（关闭浏览器即失效，刷新页面仍有效）。
+`access_token` / `refresh_token` / `user_info` / `user_permissions` 必须**同介质写入**，
+读取统一 `localStorage.getItem(key) ?? sessionStorage.getItem(key)`，refresh 后的新 token
+**写回原介质**，退出登录两个介质都清理。违反任一条都会造成「登录莫名丢失」或
+「未勾选却持久登录」。
 
 | Key | Store | Purpose | Source |
 |-----|-------|---------|--------|
-| `access_token` | `useUserStore` | JWT access token | `stores/user.ts:25` |
-| `refresh_token` | `useUserStore` | JWT refresh token | `stores/user.ts:26` |
-| `user_info` | `useUserStore` | Serialized `UserInfo` | `stores/user.ts:30` |
-| `user_permissions` | `useUserStore` | Serialized permission array | `stores/user.ts:35` |
+| `access_token` | `useUserStore` | JWT access token（介质由「记住我」决定） | `stores/user.ts:39` |
+| `refresh_token` | `useUserStore` | JWT refresh token（与 access 同介质） | `stores/user.ts:43` |
+| `user_info` | `useUserStore` | Serialized `UserInfo`（与 token 同介质） | `stores/user.ts:50` |
+| `user_permissions` | `useUserStore` | Serialized permission array（与 token 同介质） | `stores/user.ts:55` |
+| `remembered_username` | `Login.vue` | 记住我预填用户名（始终 `localStorage`） | `views/Login.vue` |
 | `prototype-sidebar-collapsed` | `useAppLayout` | Sidebar collapse state | `composables/useAppLayout.ts:145` |
 | `dashboard_<key>_<userId>` | `useCachedRequest` | Per-user cached data | `composables/useCachedRequest.ts:11` |
 | `upgrade_announcement_last_read_<userId>` | `Dashboard.vue` | 系统升级公告已读标记（值 = 最近一次展示的部署时间 ISO UTC，词法可比较） | `views/Dashboard.vue` |
@@ -186,6 +195,7 @@ try {
 
 - ❌ **Creating a Pinia store for page-local state** — use a composable instead
 - ❌ **Using `localStorage` directly in components** — wrap in a store or `useCachedRequest`
+- ❌ **Reading or writing auth keys only via `localStorage`** — 未勾选「记住我」时 token 在 `sessionStorage`；直读 `localStorage` 会让会话级登录凭空消失（双读见 `stores/user.ts` 的 `readAuth`）
 - ❌ **Forgetting to invalidate cache on mutation** — call `invalidateCustomerCache(id)` after update/delete
 - ❌ **Not checking TTL before using cached data** — always use `hasCachedCustomer(id)` before `getCachedCustomer(id)`
 - ❌ **Using Options API store syntax** — always use `defineStore('name', () => { ... })` setup syntax

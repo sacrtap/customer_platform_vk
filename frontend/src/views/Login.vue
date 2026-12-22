@@ -255,7 +255,7 @@ const handleSubmit = async () => {
       localStorage.removeItem('remembered_username')
     }
 
-    userStore.setToken(res.data.access_token, res.data.refresh_token)
+    userStore.setToken(res.data.access_token, res.data.refresh_token, formData.remember)
     userStore.setUserInfo(res.data.user)
     userStore.setPermissions(res.data.permissions || [])
     Message.success('登录成功')

@@ -36,7 +36,7 @@ Before writing frontend code, verify:
 
 The Axios instance is configured with:
 - `baseURL: '/api/v1'`
-- Request interceptor: attaches `Bearer` token from `localStorage`
+- Request interceptor: attaches `Bearer` token from `localStorage` or `sessionStorage`（记住我 → localStorage；否则 sessionStorage）
 - Response interceptor: checks `res.code !== 0` for business errors, auto-refreshes on 401
 
 Per-module API files export typed functions:
