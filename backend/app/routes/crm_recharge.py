@@ -34,6 +34,7 @@ from ..services.crm_client import (
     CrmClient,
     CrmConfigError,
     CrmError,
+    CrmNotFoundError,
     _validate_base_url,
     is_crm_enabled,
 )
@@ -199,12 +200,22 @@ async def update_crm_customer_binding(request: Request, customer_id: int):
         try:
             async with CrmClient() as client:
                 upstream = await client.get_customer(candidate_external_id)
+        except CrmNotFoundError:
+            # 上游明确不可访问（无权限/已流入公海）：业务状态冲突，不是系统故障
+            return _error(
+                "该CRM客户在CRM中已不可访问（可能已流入公海或无查看权限），无法绑定；"
+                "请先在CRM中确认客户归属，再重新同步客户目录后重试",
+                409,
+            )
         except CrmConfigError as e:
             return _error(str(e), 400)
         except CrmError as e:
             return _error(str(e), 502)
         if _int_arg(upstream.get("id")) != candidate_external_id or not upstream.get("name"):
-            return _error("CRM客户不存在或不可见", 502)
+            return _error(
+                "该CRM客户在CRM中不可见（可能已删除或流入公海），无法绑定；请重新同步客户目录后重试",
+                409,
+            )
     else:
         await db.rollback()
 

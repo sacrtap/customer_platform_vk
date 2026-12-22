@@ -858,12 +858,68 @@ async def test_binding_route_validates_upstream_customer(
         json={"crm_customer_id": env["crm_customer_id"]},
         headers=headers,
     )
-    assert rejected_bind.status == 502, rejected_bind.json
+    assert rejected_bind.status == 409, rejected_bind.json
+    assert "不可见" in rejected_bind.json["message"]
     still_bound = db_session.execute(
         text("SELECT crm_customer_id FROM customers WHERE id = :cid"),
         {"cid": env["customer_id"]},
     ).scalar_one()
     assert still_bound is None, "上游不可见时不得写入本地绑定"
+
+
+@pytest.mark.asyncio
+async def test_binding_route_explains_common_pool_customer(
+    test_client, auth_token, db_session, stub_crm_payment, monkeypatch
+):
+    """上游判定客户已流入公海（业务码100112）→ 409 可读提示，不写本地绑定、不报系统繁忙"""
+    import httpx
+
+    from app import config as config_module
+    from app.routes import crm_recharge as crm_routes
+
+    env = stub_crm_payment
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v2/auth/login":
+            return _login_response()
+        return httpx.Response(
+            200,
+            json={
+                "code": 100112,
+                "message": "亲~ 你所访问的资源已经流入公海！",
+                "error": "errors/common_pool_entity_not_accessed",
+                "original_message": "Errors::CommonPoolEntityNotAccessed",
+            },
+        )
+
+    monkeypatch.setattr(config_module.settings, "crm_enabled", True)
+    monkeypatch.setattr(config_module.settings, "crm_corp_id", STUB_CORP)
+    monkeypatch.setattr(config_module.settings, "crm_phone", "13800000000")
+    monkeypatch.setattr(config_module.settings, "crm_password", "secret")
+    monkeypatch.setattr(crm_routes, "CrmClient", _stub_client_factory(handler, _FakeRedis()))
+
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    _, unbind = await test_client.put(
+        f"/api/v1/crm-recharge/customers/{env['customer_id']}/binding",
+        json={"crm_customer_id": None},
+        headers=headers,
+    )
+    assert unbind.status == 200, unbind.json
+
+    _, rejected = await test_client.put(
+        f"/api/v1/crm-recharge/customers/{env['customer_id']}/binding",
+        json={"crm_customer_id": env["crm_customer_id"]},
+        headers=headers,
+    )
+    assert rejected.status == 409, rejected.json
+    assert "公海" in rejected.json["message"]
+    assert rejected.json["code"] != 50001, "业务拒绝不能伪装成系统错误"
+
+    still_bound = db_session.execute(
+        text("SELECT crm_customer_id FROM customers WHERE id = :cid"),
+        {"cid": env["customer_id"]},
+    ).scalar_one()
+    assert still_bound is None
 
 
 def _payment_stub_handler(env):

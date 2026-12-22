@@ -11,6 +11,7 @@ from app.services.crm_client import (
     CrmAuthError,
     CrmClient,
     CrmConfigError,
+    CrmNotFoundError,
     CrmUpstreamError,
 )
 
@@ -63,6 +64,35 @@ class TestUnknownKeys:
         with pytest.raises(CrmUpstreamError) as excinfo:
             extract({})
         assert "空对象" in str(excinfo.value)
+
+
+class TestInaccessibleBusinessCode:
+    """上游「记录不可访问」不能混进系统故障：绑定页需要给出可读业务原因"""
+
+    def test_common_pool_is_not_found(self):
+        import httpx
+
+        resp = httpx.Response(
+            200, json={"code": 100112, "message": "亲~ 你所访问的资源已经流入公海！"}
+        )
+        with pytest.raises(CrmNotFoundError) as excinfo:
+            CrmClient._parse_response(resp, "请求 /api/v2/customers/1")
+        assert "100112" in str(excinfo.value)
+
+    def test_record_not_found_is_not_found(self):
+        import httpx
+
+        resp = httpx.Response(200, json={"code": 100100})
+        with pytest.raises(CrmNotFoundError):
+            CrmClient._parse_response(resp, "请求 /api/v2/customers/1")
+
+    def test_other_business_code_stays_upstream_error(self):
+        import httpx
+
+        resp = httpx.Response(200, json={"code": 100500})
+        with pytest.raises(CrmUpstreamError) as excinfo:
+            CrmClient._parse_response(resp, "请求 /api/v2/customers/1")
+        assert not isinstance(excinfo.value, CrmNotFoundError)
 
 
 class TestProbeValidation:
