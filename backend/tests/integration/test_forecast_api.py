@@ -392,7 +392,21 @@ async def test_forecast_filters_apply_to_summary(
 async def test_forecast_year_total_matches_trend_and_filters(
     test_client, auth_headers, forecast_customers, mock_cache
 ):
-    """全年合计 = 该年 12 个月预测之和；趋势与缓存键均随设备/客户筛选收窄"""
+    """全年合计与趋势图 12 柱严格同口径；趋势与缓存键均随设备/客户筛选收窄"""
+    # 当前年：已结束月走实盘，全年合计仍须等于趋势图柱之和（纯模型求和的旧实现会失败）
+    current_year = cst_today().year
+    _, cur_annual = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast?force_refresh=true&year={current_year}",
+        headers=auth_headers,
+    )
+    _, cur_trend = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast-trend?force_refresh=true&year={current_year}",
+        headers=auth_headers,
+    )
+    assert cur_annual.json["data"]["summary"]["year_forecast"] == round(
+        sum(item["forecast"] for item in cur_trend.json["data"]), 2
+    )
+
     year = cst_today().year + 1
     _, annual = await test_client.get(
         f"/api/v1/analytics/consumption/forecast?force_refresh=true&year={year}",

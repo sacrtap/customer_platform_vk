@@ -2253,6 +2253,50 @@ class AnalyticsService:
                 stmt = stmt.where(DailyConsumption.device_type == device_type)
             return float((await self.db.execute(stmt)).scalar() or 0)
 
+        async def month_actuals(months: List[tuple]) -> Dict[tuple, float]:
+            """多月实盘合计：一条 SQL 按月分桶，边界与 month_actual 同口径"""
+            if not months:
+                return {}
+            first, last = min(months), max(months)
+            start = dt(first[0], first[1], 1, 0, 0, 0, tzinfo=CST).astimezone(UTC)
+            end = dt(
+                last[0], last[1], monthrange(last[0], last[1])[1], 23, 59, 59, tzinfo=CST
+            ).astimezone(UTC)
+            cst_month = func.date_trunc(
+                "month", DailyConsumption.consumption_date.op("AT TIME ZONE")("Asia/Shanghai")
+            )
+            year_expr = extract("year", cst_month)
+            month_expr = extract("month", cst_month)
+            stmt = (
+                select(
+                    year_expr.label("y"),
+                    month_expr.label("m"),
+                    func.coalesce(func.sum(DailyConsumption.total_cost), 0).label("amount"),
+                )
+                .join(Customer, DailyConsumption.customer_id == Customer.id)
+                .where(
+                    DailyConsumption.consumption_date >= start,
+                    DailyConsumption.consumption_date <= end,
+                    Customer.deleted_at.is_(None),
+                )
+                .group_by(year_expr, month_expr)
+            )
+            if mine_user_id:
+                stmt = stmt.where(
+                    or_(
+                        Customer.manager_id == mine_user_id,
+                        Customer.sales_manager_id == mine_user_id,
+                    )
+                )
+            if customer_id:
+                stmt = stmt.where(DailyConsumption.customer_id == customer_id)
+            if keyword:
+                stmt = stmt.where(Customer.name.ilike(f"%{keyword}%"))
+            if device_type:
+                stmt = stmt.where(DailyConsumption.device_type == device_type)
+            rows = (await self.db.execute(stmt)).all()
+            return {(int(r.y), int(r.m)): float(r.amount) for r in rows}
+
         actual_this_month = await month_actual(target)
         # 本月整月预测不得低于已发生额（仅当前 CST 月；选中历史月不地板）
         if target == date(today.year, today.month, 1):
@@ -2264,7 +2308,8 @@ class AnalyticsService:
             else 0.0
         )
 
-        # 全年预测合计（所选年份 1-12 月模型预测；当前月沿用「不低于已发生额」地板）
+        # 全年合计 = 该年已发生消费 + 剩余月份预测，与 forecast-trend 同口径
+        # （已结束月取实盘、当前 CST 月取 max(模型, 实盘)、未来月取模型）
         year_details = await self._forecast_month_details(
             [(year, m) for m in range(1, 13)],
             customer_id=customer_id,
@@ -2272,6 +2317,8 @@ class AnalyticsService:
             device_type=device_type,
             mine_user_id=mine_user_id,
         )
+        cur = (today.year, today.month)
+        past_actuals = await month_actuals([key for key in year_details if key < cur])
         current_actual = None
         if year == today.year:
             current_actual = (
@@ -2281,8 +2328,11 @@ class AnalyticsService:
             )
         year_forecast = 0.0
         for (y, m), item in year_details.items():
+            if (y, m) < cur:
+                year_forecast += past_actuals.get((y, m), 0.0)
+                continue
             value = item["forecast"]
-            if current_actual is not None and (y, m) == (today.year, today.month):
+            if current_actual is not None and (y, m) == cur:
                 value = max(value, current_actual)
             year_forecast += value
 

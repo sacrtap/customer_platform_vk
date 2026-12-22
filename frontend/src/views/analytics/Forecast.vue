@@ -164,7 +164,7 @@
         <div class="stat-label">预测消费总额（全年）</div>
         <div class="stat-value">{{ formatCurrency(summary.year_forecast) }}</div>
         <div class="stat-trend">
-          <span class="trend-label">{{ filters.year }}年 12 个月预测合计</span>
+          <span class="trend-label">{{ filters.year }}年：已发生 + 剩余月份预测</span>
         </div>
       </div>
       <div class="stat-card">
