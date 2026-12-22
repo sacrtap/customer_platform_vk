@@ -2,6 +2,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { useUserStore } from '@/stores/user'
+import { SYSTEM_MENU_GROUPS } from '@/constants/systemMenu'
 
 // ─── Module-level singleton state ────────────────────────────────
 const sidebarCollapsed = ref(false)
@@ -38,7 +39,7 @@ export function useAppLayout() {
         key: 'core',
         title: '核心功能',
         items: [
-          { key: 'dashboard', label: '仪表盘', to: '/' },
+          { key: 'dashboard', label: '运营工作台', to: '/' },
           { key: 'customers', label: '客户管理', to: '/customers', permission: 'customers:view' },
           {
             key: 'billing',
@@ -70,9 +71,15 @@ export function useAppLayout() {
               },
               {
                 key: 'package-plans',
-                label: '套餐方案',
+                label: '包年套餐',
                 to: '/billing/package-plans',
                 permission: 'billing:view',
+              },
+              {
+                key: 'invoice-logs',
+                label: '结算单日志',
+                to: '/system/invoice-logs',
+                permission: 'billing:detail_status_view',
               },
             ],
           },
@@ -123,71 +130,16 @@ export function useAppLayout() {
       {
         key: 'system',
         title: '系统管理',
-        items: [
-          { key: 'tags', label: '标签管理', to: '/tags', permission: 'tags:view' },
-          { key: 'users', label: '用户管理', to: '/users', permission: 'users:view' },
-          { key: 'roles', label: '角色权限', to: '/roles', permission: 'roles:view' },
-          {
-            key: 'industry-types',
-            label: '行业类型',
-            to: '/system/industry-types',
-            permission: 'industry_types:manage',
-          },
-          {
-            key: 'cooperation-statuses',
-            label: '合作状态',
-            to: '/system/cooperation-statuses',
-            permission: 'cooperation_statuses:manage',
-          },
-          {
-            key: 'erp-systems',
-            label: 'ERP系统',
-            to: '/system/erp-systems',
-            permission: 'erp_systems:manage',
-          },
-          {
-            key: 'api-keys',
-            label: 'API-Key管理',
-            to: '/system/api-keys',
-            permission: 'api_keys:manage',
-          },
-          {
-            key: 'database-management',
-            label: '数据清空',
-            to: '/system/database-management',
-            permission: 'system:database_clear',
-          },
-          {
-            key: 'backup',
-            label: '数据备份',
-            to: '/system/backup',
-            permission: 'system:database_backup',
-          },
-        ],
-      },
-      {
-        key: 'tools',
-        title: '系统工具',
-        items: [
-          {
-            key: 'sync-logs',
-            label: '同步日志',
-            to: '/system/sync-logs',
-            permission: 'system:view',
-          },
-          {
-            key: 'audit-logs',
-            label: '审计日志',
-            to: '/system/audit-logs',
-            permission: 'system:view',
-          },
-          {
-            key: 'invoice-logs',
-            label: '结算单日志',
-            to: '/system/invoice-logs',
-            permission: 'billing:detail_status_view',
-          },
-        ],
+        items: SYSTEM_MENU_GROUPS.map((group) => ({
+          key: group.key,
+          label: group.label,
+          children: group.items.map((item) => ({
+            key: item.key,
+            label: item.label,
+            to: item.to,
+            permission: item.permission,
+          })),
+        })),
       },
     ]
 
@@ -249,28 +201,27 @@ export function useAppLayout() {
   const handleSubmenuHover = (menu: string | null) => {
     if (sidebarCollapsed.value) hoveredSubmenu.value = menu
   }
-  const isSubmenuActive = (submenu: string): boolean => {
-    const p = route.path
-    if (submenu === 'billing') return p.startsWith('/billing')
-    if (submenu === 'analytics') return p.startsWith('/analytics')
-    if (submenu === 'system')
-      return (
-        p === '/tags' ||
-        p === '/users' ||
-        p === '/roles' ||
-        p === '/system/industry-types' ||
-        p === '/system/cooperation-statuses' ||
-        p === '/system/erp-systems' ||
-        p === '/system/api-keys' ||
-        p === '/system/database-management' ||
-        p === '/system/backup'
-      )
-    return false
+  const matchesMenuItem = (path: string, to: string): boolean =>
+    path === to || path.startsWith(`${to}/`)
+
+  /** 路径命中的系统菜单分组 key，用于父级高亮与自动展开 */
+  const systemGroupOfPath = (path: string): string | null =>
+    SYSTEM_MENU_GROUPS.find((group) => group.items.some((item) => matchesMenuItem(path, item.to)))
+      ?.key ?? null
+
+  /** 结算单日志页面挂在 /system 路由下，但菜单归属结算管理 */
+  const isBillingPath = (path: string): boolean =>
+    path.startsWith('/billing') || path === '/system/invoice-logs'
+
+  /** 路径对应的可折叠父级 key，供高亮与自动展开共用 */
+  const submenuForPath = (path: string): string | null => {
+    if (isBillingPath(path)) return 'billing'
+    if (path.startsWith('/analytics')) return 'analytics'
+    return systemGroupOfPath(path)
   }
-  const isParentMenuActive = (menu: string): boolean =>
-    (menu === 'billing' && isSubmenuActive('billing')) ||
-    (menu === 'analytics' && isSubmenuActive('analytics')) ||
-    (menu === 'system' && isSubmenuActive('system'))
+
+  const isSubmenuActive = (submenu: string): boolean => submenuForPath(route.path) === submenu
+  const isParentMenuActive = (menu: string): boolean => isSubmenuActive(menu)
 
   const handleLogout = () => {
     userStore.logout()
@@ -284,29 +235,14 @@ export function useAppLayout() {
     watch(
       () => route.path,
       (newPath) => {
-        if (newPath.startsWith('/billing')) expandedSubmenu.value = 'billing'
-        else if (newPath.startsWith('/analytics')) expandedSubmenu.value = 'analytics'
-        else if (
-          newPath === '/tags' ||
-          newPath === '/users' ||
-          newPath === '/roles' ||
-          newPath === '/system/industry-types' ||
-          newPath === '/system/cooperation-statuses' ||
-          newPath === '/system/erp-systems' ||
-          newPath === '/system/api-keys' ||
-          newPath === '/system/database-management' ||
-          newPath === '/system/backup' ||
-          newPath === '/system/invoice-logs'
-        )
-          expandedSubmenu.value = 'system'
-        else expandedSubmenu.value = null
+        expandedSubmenu.value = submenuForPath(newPath)
         mobileMenuOpen.value = false
       },
       { immediate: true }
     )
 
     watch(sidebarCollapsed, (c) => {
-      if (c) expandedSubmenu.value = null
+      expandedSubmenu.value = c ? null : submenuForPath(route.path)
     })
 
     onMounted(() => {

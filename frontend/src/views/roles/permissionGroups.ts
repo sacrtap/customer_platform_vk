@@ -1,9 +1,12 @@
 /**
  * 权限分组辅助函数
  *
- * 将扁平的权限列表按照后端 module 字段分组，并按侧边栏菜单顺序排序。
+ * 将扁平的权限列表归入「菜单域」卡片：先按 code 前缀把系统域权限收敛到侧边栏的
+ * 4 个分组（业务配置 / 账号与权限 / 开放接口 / 数据与运维），再按 module 分组其余业务域。
  * 纯逻辑，无 UI 依赖，可独立单元测试。
  */
+
+import { SYSTEM_MENU_GROUPS } from '@/constants/systemMenu'
 
 export interface PermissionLike {
   id: number
@@ -17,7 +20,7 @@ export interface PermissionGroup<T extends PermissionLike = PermissionLike> {
   key: string
   title: string
   permissions: T[]
-  /** 组内子分区（当前仅 billing 组有；无则平铺渲染） */
+  /** 组内子分区（结算管理与系统域卡片有；无则平铺渲染） */
   subGroups?: PermissionSubGroup<T>[]
 }
 
@@ -27,46 +30,97 @@ export interface PermissionSubGroup<T extends PermissionLike = PermissionLike> {
   permissions: T[]
 }
 
-/** 模块标识 → 中文标题（与侧边栏菜单名对齐） */
+/** 模块标识 → 中文标题（与侧边栏菜单名对齐）；系统域卡片标题取自 systemMenu 常量 */
 export const MODULE_NAME_MAP: Record<string, string> = {
   customers: '客户管理',
   billing: '结算管理',
   crm_recharge: 'CRM充值管理',
-  vr_settlement: 'VR编辑费用结算',
   analytics: '客户分析',
-  tags: '标签管理',
-  users: '用户管理',
-  roles: '角色权限',
-  system: '系统管理',
+  business_config: '业务配置',
+  user_access: '账号与权限',
+  open_api: '开放接口',
+  ops: '数据与运维',
   files: '文件管理',
-  webhooks: 'Webhook 管理',
-  profiles: '客户画像',
-  industry_types: '行业类型',
-  cooperation_statuses: '合作状态',
-  balance_whitelist: '余额白名单',
-  api_keys: 'API-Key',
-  erp_systems: 'ERP系统',
   other: '其他权限',
 }
 
-/** 模块显示顺序（按侧边栏一级菜单顺序排列） */
+/** 卡片显示顺序（按侧边栏一级/二级菜单顺序排列） */
 export const MODULE_ORDER: string[] = [
   'customers',
   'billing',
   'crm_recharge',
-  'vr_settlement',
   'analytics',
-  'tags',
-  'users',
-  'roles',
-  'system',
+  'business_config',
+  'user_access',
+  'open_api',
+  'ops',
   'files',
-  'industry_types',
-  'cooperation_statuses',
-  'erp_systems',
-  'balance_whitelist',
-  'api_keys',
 ]
+
+/**
+ * 系统域子区的前缀规则：key 为 systemMenu 的 item.key，value 为该页面的权限码前缀。
+ * 后端 permissions.module 历史上未按业务对象归位（业务 manage 码挂在 system 下），
+ * 因此这里以 code 前缀而非 module 判定归属，避免依赖脏数据。
+ */
+const SYSTEM_SUB_PREFIXES: Record<string, string[]> = {
+  tags: ['tags:'],
+  'industry-types': ['industry_types:'],
+  'cooperation-statuses': ['cooperation_statuses:'],
+  'erp-systems': ['erp_systems:'],
+  users: ['users:'],
+  roles: ['roles:'],
+  'api-keys': ['api_keys:'],
+  'balance-whitelist': ['balance_whitelist:'],
+}
+
+/** 命中系统域前缀的权限码 → 所属卡片与子区（ops 组无子区，由调用方兜底） */
+function systemSubOfCode(code: string): { card: string; sub: string } | null {
+  for (const group of SYSTEM_MENU_GROUPS) {
+    for (const item of group.items) {
+      if (SYSTEM_SUB_PREFIXES[item.key]?.some((prefix) => code.startsWith(prefix))) {
+        return { card: group.key, sub: item.key }
+      }
+    }
+  }
+  return null
+}
+
+/** 权限归属的卡片 key：系统域按前缀 → 运维兜底 → VR 并入结算 → 原 module */
+function cardKeyOf<T extends PermissionLike>(perm: T): string {
+  const home = systemSubOfCode(perm.code)
+  if (home) return home.card
+  if (perm.code.startsWith('system:') || perm.code.startsWith('sync_tasks:')) return 'ops'
+  if (perm.module === 'vr_settlement') return 'billing'
+  return perm.module || 'other'
+}
+
+function cardTitle(key: string): string {
+  return SYSTEM_MENU_GROUPS.find((group) => group.key === key)?.label ?? MODULE_NAME_MAP[key] ?? key
+}
+
+/** 系统域卡片的子区：按 systemMenu 的页面顺序输出，未登记的新码归「其他」 */
+function buildSystemSubGroups<T extends PermissionLike>(
+  card: string,
+  permissions: T[]
+): PermissionSubGroup<T>[] {
+  const group = SYSTEM_MENU_GROUPS.find((item) => item.key === card)
+  if (!group) return []
+
+  const buckets = new Map<string, T[]>()
+  for (const perm of permissions) {
+    const key = systemSubOfCode(perm.code)?.sub ?? 'other'
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key)!.push(perm)
+  }
+
+  return [...group.items.map((item) => item.key), 'other']
+    .filter((key) => (buckets.get(key) ?? []).length > 0)
+    .map((key) => ({
+      key,
+      title: group.items.find((item) => item.key === key)?.label ?? '其他',
+      permissions: [...buckets.get(key)!].sort((a, b) => a.id - b.id),
+    }))
+}
 
 /**
  * 按关键词过滤权限（角色权限弹窗搜索用）。
@@ -110,7 +164,12 @@ const BILLING_SUBGROUP_RULES: { key: string; title: string; codes: string[] }[] 
   {
     key: 'balance',
     title: '余额管理',
-    codes: ['billing:recharge', 'billing:balance_import', 'billing:balance_export'],
+    codes: [
+      'billing:recharge',
+      'billing:recharge_revoke',
+      'billing:balance_import',
+      'billing:balance_export',
+    ],
   },
   {
     key: 'invoice',
@@ -123,6 +182,20 @@ const BILLING_SUBGROUP_RULES: { key: string; title: string; codes: string[] }[] 
       'billing:detail_regenerate',
       'billing:invoice_generate',
       'billing:invoice_submit',
+    ],
+  },
+  {
+    key: 'vr',
+    title: 'VR编辑费用结算',
+    codes: [
+      'vr_settlement:view',
+      'vr_settlement:create',
+      'vr_settlement:edit',
+      'vr_settlement:delete',
+      'vr_settlement:cs_approve',
+      'vr_settlement:sales_approve',
+      'vr_settlement:confirm',
+      'vr_settlement:discount_apply',
     ],
   },
   {
@@ -167,11 +240,11 @@ export function buildBillingSubGroups<T extends PermissionLike>(
 }
 
 /**
- * 将权限列表按 module 分组为卡片数据。
+ * 将权限列表归入菜单域卡片。
  * 未指定 module 的权限归入 "其他权限" 分组。
  * 分组顺序按 MODULE_ORDER 排列；未知模块按标题字母序排在已知模块之后。
  * 每组内的权限按 id 升序排列以确保稳定顺序。
- * billing 组额外填充 subGroups（组内按业务面二级分区）。
+ * billing 与系统域卡片额外填充 subGroups（组内按业务面/页面二级分区）。
  */
 export function buildPermissionGroups<T extends PermissionLike>(
   permissions: T[]
@@ -179,7 +252,7 @@ export function buildPermissionGroups<T extends PermissionLike>(
   const groups: Record<string, T[]> = {}
 
   for (const perm of permissions) {
-    const key = perm.module || 'other'
+    const key = cardKeyOf(perm)
     if (!groups[key]) {
       groups[key] = []
     }
@@ -192,18 +265,20 @@ export function buildPermissionGroups<T extends PermissionLike>(
     if (ia !== -1 && ib !== -1) return ia - ib
     if (ia !== -1) return -1
     if (ib !== -1) return 1
-    return (MODULE_NAME_MAP[a] ?? a).localeCompare(MODULE_NAME_MAP[b] ?? b, 'zh-CN')
+    return cardTitle(a).localeCompare(cardTitle(b), 'zh-CN')
   })
 
   return sortedKeys.map((key) => {
     const sorted = [...(groups[key] ?? [])].sort((a, b) => a.id - b.id)
     const group: PermissionGroup<T> = {
       key,
-      title: MODULE_NAME_MAP[key] || key,
+      title: cardTitle(key),
       permissions: sorted,
     }
     if (key === 'billing') {
       group.subGroups = buildBillingSubGroups(sorted)
+    } else if (key === 'business_config' || key === 'user_access' || key === 'open_api') {
+      group.subGroups = buildSystemSubGroups(key, sorted)
     }
     return group
   })

@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "质量门：type-check/lint/测试"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "检查是否存在重复分组定义"}
