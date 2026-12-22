@@ -321,6 +321,8 @@ export interface ConsumptionForecast {
 
 export interface ForecastSummary {
   total_forecast: number
+  /** 所选年份 12 个月预测合计（当前月按「不低于已发生额」地板） */
+  year_forecast: number
   actual_this_month: number
   month_over_month_change: number
   active_customer_count: number
@@ -375,6 +377,8 @@ export function getConsumptionForecast(params?: ForecastParams) {
 export function getConsumptionForecastTrend(params?: {
   year?: number
   month?: number
+  keyword?: string
+  device_type?: string
   force_refresh?: boolean
   apply_to?: 'all' | 'future_only'
   forecast_months?: number

@@ -54,7 +54,9 @@ POST /api/v1/analytics/consumption/accuracy  (@require_permission("analytics:for
 ```python
 async def forecast_consumption(year, month=None, customer_id=None, keyword=None, device_type=None, apply_to="all", forecast_months=None, forecast_until=None) -> List[Dict]
 async def get_forecast_summary(year, month=None, customer_id=None, keyword=None, device_type=None, apply_to="all", forecast_months=None, forecast_until=None) -> Dict
-async def get_forecast_trend(year, apply_to="all", forecast_months=None, forecast_until=None) -> List[Dict]
+async def get_forecast_trend(year, apply_to="all", forecast_months=None, forecast_until=None, month=None, customer_id=None, keyword=None, device_type=None) -> List[Dict]
+async def _forecast_month_details(months, mine_user_id=None, customer_id=None, keyword=None, device_type=None) -> Dict[tuple, Dict]
+# 三筛选透传给 _build_forecast_models，禁止只传 mine_user_id（否则图表忽略设备/客户筛选）
 async def get_unit_prices() -> Dict[str, float]
 async def update_unit_prices(prices: Dict[str, float]) -> None
 async def get_data_readiness() -> Dict
@@ -100,13 +102,19 @@ consumption_forecast_unit_prices: dict = {"L": 14.5, "N": 30.0, "X": 30.0}
     "is_active": true, "consume_level": "C1", "seasonal_factor": 1.0
   }],
   "summary": {
-    "total_forecast": 145000.0, "actual_this_month": 80043.0,
+    "total_forecast": 145000.0, "year_forecast": 1740000.0,
+    "actual_this_month": 80043.0,
     "month_over_month_change": 5.2,
     "active_customer_count": 90, "total_customer_count": 2705,
     "confidence": "low|medium|high"
   }
 }
 ```
+
+- `year_forecast` = 所选年份 1–12 月**模型预测**合计（当前 CST 月仍按「不低于已发生额」地板，
+  与 `total_forecast` 同规则）；与「月份」筛选无关，只跟「年份」走。
+  模型只有日历月季节因子、没有年趋势，因此无新增数据时不同年份的全年合计相同——这是模型特性，不是缓存串用。
+- 全年卡片的「本年」历史月也取模型预测值，而趋势图历史柱按展示规则画实盘：两者定义不同，前端副行文案必须写「12 个月预测合计」。
 
 ### trend 响应
 
@@ -130,7 +138,8 @@ consumption_forecast_unit_prices: dict = {"L": 14.5, "N": 30.0, "X": 30.0}
 - `forecast_months` 从**当前 CST 月**起算 N 个月（最多 24，可跨年），趋势起点按 `apply_to` 取 1 月或当前月；该参数**不影响 forecast 明细行数**
 - 明细是「未来每月」的估算，`year/month` 只影响实盘与筛选，不做行截断
 - ⚠️ 旧 `_estimate_month_consumption`（全部原始 order_count × 单价）与 summary 口径差 15 倍，已被移除——预测值必须口径统一
-- cache key 前缀 `fctrend:v2:`：响应加字段时升版本，避免命中缺字段的旧缓存
+- cache key 前缀 `fctrend:v4:`：已纳入 `customer_id`/`keyword`/`device_type`（v3→v4 为筛选维度入 key）；响应加字段时继续升版本
+- `/consumption/forecast` 的 key 为 `fc:v2:`，`customer_id` 与 `keyword` 分列；禁止再用 `keyword or customer_id` 单槽（两者同时传会串缓存）
 
 ### data-readiness 响应
 
@@ -221,14 +230,15 @@ elif original_orders > 0 and capped_orders != orders:
 ```typescript
 export interface ConsumptionForecast { ... forecast_method: 'amount_average'|'amount_hold'|'moving_average'|'historical_hold'|'settlement_average'|'cold_start'|'trimmed'|'dormant', is_active, estimated_usage, unit_price, forecast_amount, seasonal_factor?, row_id? ... }
 // row_id = `${customer_id}-${device_type}`，同客户多设备行的表格 row-key
-export interface ForecastSummary { total_forecast, actual_this_month, month_over_month_change, active_customer_count, total_customer_count, confidence }
+export interface ForecastSummary { total_forecast, year_forecast, actual_this_month, month_over_month_change, active_customer_count, total_customer_count, confidence }
 export interface ForecastTrendItem { month, actual: number|null, forecast, is_actual, month_status: 'past'|'current'|'future', base_total: number|null, season_factor: number|null, active_customer_count: number|null }
 // 趋势图 tooltip：金额行下方按 month_status 展示计算口径；past 只显示实盘说明，
 // current/future 显示公式 + 基准合计/平均因子/活跃客户数（current 追加当月地板说明）
 export interface DataReadiness { months_with_data, total_months_target, customer_coverage_pct, confidence, ... }
 ```
 
-- 页面 `frontend/src/views/analytics/Forecast.vue`：标题"预测消费"，含数据就绪度横幅、置信度标签、趋势图（实盘/预测区分）、设备拆解图、明细表（方法+活跃标注）
+- 页面 `frontend/src/views/analytics/Forecast.vue`：标题"预测消费"，含数据就绪度横幅、5 张统计卡片（首位「预测消费总额（全年）」、次位「预测消费总额（本月/所选月）」、然后「本月实盘」「覆盖客户」「数据就绪度」）、趋势图（实盘/预测区分）、设备拆解图、明细表（方法+活跃标注）；栅格 5 列，`<1200px` 2 列、`<768px` 1 列
+- `ForecastSummary` 新增字段必须在 `loadForecastData` 的逐字段赋值块中显式赋值（该处不用 `Object.assign`，漏写会静默显示默认 0）
 - 侧边栏/布局：`AppSidebar.vue`、`useAppLayout.ts` 中"预测回款"→"预测消费"
 - 旧接口 `/analytics/prediction/*` 保留兼容（旧函数 getMonthlyPrediction/getPredictionTrend 仍在）
 
@@ -240,9 +250,20 @@ export interface DataReadiness { months_with_data, total_months_target, customer
   否则手改 URL 或旧前端缓存会直接 500 全局错误页（Sanic 的英文 Internal Server Error 页）。
 - 回归测试：`test_forecast_invalid_month_and_year_params`（`month=全年/13/abc`、`year=abc` → 200）。
 - `forecast-trend` 也接受 `month`（1–12）：提供时只返回该月，忽略 `apply_to`/`forecast_months`/`forecast_until`。
-- **趋势图范围由筛选决定**：年份 + 月份是唯一范围来源，前端 `loadTrendData` 只传 `year`/`month`；
+- **趋势图范围由筛选决定**：年份 + 月份决定范围，前端 `loadTrendData` 传 `year`/`month` + `keyword`/`device_type`（后两者不传会让图表与卡片口径分裂）；
   若再传 `forecast_months=12`，会把「2027 全年」截成 1–11 月（`end = 当前月 + 11`）。
 - 回归测试：`test_forecast_trend_follows_filters`（全年 12 条 1–12 月；`month=3` 仅 1 条）。
+
+## 设备/客户筛选一致性
+
+- 前端 `loadForecastData` 与 `loadTrendData` 都必须传 `keyword`/`device_type`；少传任一，图表与卡片就会口径分裂。
+- 后端三处必须同步追加筛选条件，缺一处就是「某个数字不随筛选变化」：
+  - `get_forecast_summary.month_actual` — 本月实盘、环比
+  - `get_forecast_trend` 的 `actual_stmt` — 趋势实盘线
+  - `_forecast_month_details` → `_build_forecast_models` — 预测明细、`total_forecast`、`year_forecast`
+- 匹配口径：`keyword` → `Customer.name ILIKE`；`device_type` → `DailyConsumption.device_type ==`；`customer_id` → `DailyConsumption.customer_id ==`。
+- 「数据就绪度」保持全局口径，不加筛选。
+- 回归测试：`test_forecast_filters_apply_to_summary`、`test_forecast_year_total_matches_trend_and_filters`（含 cache key 隔离断言，`patch("app.routes.analytics.cache_service")` 才能截到路由层真实调用）。
 
 ## 重新预测的触发方式
 

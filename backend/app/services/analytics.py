@@ -2245,6 +2245,12 @@ class AnalyticsService:
                         Customer.sales_manager_id == mine_user_id,
                     )
                 )
+            if customer_id:
+                stmt = stmt.where(DailyConsumption.customer_id == customer_id)
+            if keyword:
+                stmt = stmt.where(Customer.name.ilike(f"%{keyword}%"))
+            if device_type:
+                stmt = stmt.where(DailyConsumption.device_type == device_type)
             return float((await self.db.execute(stmt)).scalar() or 0)
 
         actual_this_month = await month_actual(target)
@@ -2258,11 +2264,34 @@ class AnalyticsService:
             else 0.0
         )
 
+        # 全年预测合计（所选年份 1-12 月模型预测；当前月沿用「不低于已发生额」地板）
+        year_details = await self._forecast_month_details(
+            [(year, m) for m in range(1, 13)],
+            customer_id=customer_id,
+            keyword=keyword,
+            device_type=device_type,
+            mine_user_id=mine_user_id,
+        )
+        current_actual = None
+        if year == today.year:
+            current_actual = (
+                actual_this_month
+                if target == date(today.year, today.month, 1)
+                else await month_actual(date(today.year, today.month, 1))
+            )
+        year_forecast = 0.0
+        for (y, m), item in year_details.items():
+            value = item["forecast"]
+            if current_actual is not None and (y, m) == (today.year, today.month):
+                value = max(value, current_actual)
+            year_forecast += value
+
         # 置信度
         confidence = await self._calculate_confidence()
 
         return {
             "total_forecast": round(total_forecast, 2),
+            "year_forecast": round(year_forecast, 2),
             "actual_this_month": round(actual_this_month, 2),
             "month_over_month_change": mom_change,
             "active_customer_count": active_count,
@@ -2278,6 +2307,9 @@ class AnalyticsService:
         forecast_until: Optional[str] = None,
         mine_user_id: Optional[int] = None,
         month: Optional[int] = None,
+        customer_id: Optional[int] = None,
+        keyword: Optional[str] = None,
+        device_type: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """获取预测 vs 实际消费趋势
 
@@ -2335,7 +2367,13 @@ class AnalyticsService:
                 idx += 1
 
         # 一次性计算未来各月预测总额与展示参数（口径与 forecast_consumption / summary 一致）
-        month_details = await self._forecast_month_details(months, mine_user_id=mine_user_id)
+        month_details = await self._forecast_month_details(
+            months,
+            mine_user_id=mine_user_id,
+            customer_id=customer_id,
+            keyword=keyword,
+            device_type=device_type,
+        )
 
         trend = []
         for y, m in months:
@@ -2360,6 +2398,12 @@ class AnalyticsService:
                         Customer.sales_manager_id == mine_user_id,
                     )
                 )
+            if customer_id:
+                actual_stmt = actual_stmt.where(DailyConsumption.customer_id == customer_id)
+            if keyword:
+                actual_stmt = actual_stmt.where(Customer.name.ilike(f"%{keyword}%"))
+            if device_type:
+                actual_stmt = actual_stmt.where(DailyConsumption.device_type == device_type)
             actual = float((await self.db.execute(actual_stmt)).scalar() or 0)
 
             detail = month_details.get((y, m), {})
@@ -2519,14 +2563,25 @@ class AnalyticsService:
         return "low"
 
     async def _forecast_month_details(
-        self, months: List[tuple], mine_user_id: Optional[int] = None
+        self,
+        months: List[tuple],
+        mine_user_id: Optional[int] = None,
+        customer_id: Optional[int] = None,
+        keyword: Optional[str] = None,
+        device_type: Optional[str] = None,
     ) -> Dict[tuple, Dict[str, Any]]:
         """逐月预测明细：Σ(活跃客户基准 × 该月同比季节因子) 及展示参数
 
         season_factor 为按基准金额加权的平均季节因子（= 预测合计 ÷ 基准合计）。
+        customer_id / keyword / device_type: 业务筛选，与 forecast_consumption 同口径。
         mine_user_id: 数据可见性约束（服务端强制）。
         """
-        models = await self._build_forecast_models(mine_user_id=mine_user_id)
+        models = await self._build_forecast_models(
+            customer_id=customer_id,
+            keyword=keyword,
+            device_type=device_type,
+            mine_user_id=mine_user_id,
+        )
         active_models = [m for m in models if m["is_active"]]
         base_total = round(sum(m["base_amount"] for m in active_models), 2)
         active_customers = len({m["customer_id"] for m in active_models})
@@ -2545,10 +2600,21 @@ class AnalyticsService:
         return details
 
     async def _forecast_month_totals(
-        self, months: List[tuple], mine_user_id: Optional[int] = None
+        self,
+        months: List[tuple],
+        mine_user_id: Optional[int] = None,
+        customer_id: Optional[int] = None,
+        keyword: Optional[str] = None,
+        device_type: Optional[str] = None,
     ) -> Dict[tuple, float]:
         """逐月预测总额：Σ(活跃客户基准 × 该月同比季节因子)"""
-        details = await self._forecast_month_details(months, mine_user_id=mine_user_id)
+        details = await self._forecast_month_details(
+            months,
+            mine_user_id=mine_user_id,
+            customer_id=customer_id,
+            keyword=keyword,
+            device_type=device_type,
+        )
         return {key: item["forecast"] for key, item in details.items()}
 
     async def _estimate_future_consumption(self, mine_user_id: Optional[int] = None) -> float:

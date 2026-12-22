@@ -10,6 +10,7 @@
 """
 
 from datetime import date, datetime, time
+from urllib.parse import quote
 
 import bcrypt
 import pytest
@@ -155,6 +156,24 @@ def forecast_customers(db_session: Session):
             """),
             {"cid": cid, "d": _utc_start(day), "dev": dev, "n": orders},
         )
+    # 当前进行中的月：带金额实盘（不参与基线），用于验证实盘/趋势的设备与客户筛选
+    today_row = date(today.year, today.month, min(today.day, 5))
+    db_session.execute(
+        text("""
+        UPDATE daily_consumptions SET total_cost = 123.45
+        WHERE customer_id = :cid AND device_type = 'L' AND consumption_date = :d
+        """),
+        {"cid": ids[0], "d": _utc_start(today_row)},
+    )
+    db_session.execute(
+        text("""
+        INSERT INTO daily_consumptions
+            (customer_id, consumption_date, device_type, layer_type,
+             order_count, total_cost, created_at, updated_at)
+        VALUES (:cid, :d, 'N', 'L', 0, 67.89, NOW(), NOW())
+        """),
+        {"cid": ids[1], "d": _utc_start(today_row)},
+    )
     db_session.commit()
 
     yield ids
@@ -330,3 +349,102 @@ async def test_forecast_trend_follows_filters(
     )
     assert single.status == 200, single.body
     assert [item["month"] for item in single.json["data"]] == [f"{year}-03"]
+
+
+@pytest.mark.asyncio
+async def test_forecast_filters_apply_to_summary(
+    test_client, auth_headers, forecast_customers, mock_cache
+):
+    """设备/客户筛选作用于预测、实盘、覆盖客户与全年合计"""
+    _, base = await test_client.get(
+        "/api/v1/analytics/consumption/forecast?force_refresh=true", headers=auth_headers
+    )
+    base_summary = base.json["data"]["summary"]
+    assert base_summary["actual_this_month"] == round(123.45 + 67.89, 2)
+    assert base_summary["year_forecast"] > 0
+
+    _, dev_l = await test_client.get(
+        "/api/v1/analytics/consumption/forecast?force_refresh=true&device_type=L",
+        headers=auth_headers,
+    )
+    l_summary = dev_l.json["data"]["summary"]
+    assert l_summary["actual_this_month"] == 123.45
+    assert l_summary["total_forecast"] < base_summary["total_forecast"]
+    assert l_summary["year_forecast"] < base_summary["year_forecast"]
+
+    _, dev_n = await test_client.get(
+        "/api/v1/analytics/consumption/forecast?force_refresh=true&device_type=N",
+        headers=auth_headers,
+    )
+    assert dev_n.json["data"]["summary"]["actual_this_month"] == 67.89
+
+    _, kw_a = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast?force_refresh=true&keyword={quote('预测测试_A')}",
+        headers=auth_headers,
+    )
+    a_summary = kw_a.json["data"]["summary"]
+    assert a_summary["actual_this_month"] == 123.45
+    assert a_summary["active_customer_count"] == 1
+    assert a_summary["year_forecast"] < base_summary["year_forecast"]
+
+
+@pytest.mark.asyncio
+async def test_forecast_year_total_matches_trend_and_filters(
+    test_client, auth_headers, forecast_customers, mock_cache
+):
+    """全年合计 = 该年 12 个月预测之和；趋势与缓存键均随设备/客户筛选收窄"""
+    year = cst_today().year + 1
+    _, annual = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast?force_refresh=true&year={year}",
+        headers=auth_headers,
+    )
+    _, trend = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast-trend?force_refresh=true&year={year}",
+        headers=auth_headers,
+    )
+    base_trend = trend.json["data"]
+    trend_total = round(sum(item["forecast"] for item in base_trend), 2)
+    assert annual.json["data"]["summary"]["year_forecast"] == trend_total
+
+    _, trend_l = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast-trend?force_refresh=true&year={year}&device_type=L",
+        headers=auth_headers,
+    )
+    _, trend_a = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast-trend?force_refresh=true&year={year}"
+        f"&keyword={quote('预测测试_A')}",
+        headers=auth_headers,
+    )
+    for item, l_item, a_item in zip(base_trend, trend_l.json["data"], trend_a.json["data"]):
+        assert l_item["forecast"] < item["forecast"]
+        assert a_item["forecast"] < l_item["forecast"]
+
+    # 当前月实盘同样按设备收窄（趋势 actual 与 summary 同口径）
+    now = cst_today()
+    _, cur_all = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast-trend?force_refresh=true&year={now.year}"
+        f"&month={now.month}",
+        headers=auth_headers,
+    )
+    _, cur_n = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast-trend?force_refresh=true&year={now.year}"
+        f"&month={now.month}&device_type=N",
+        headers=auth_headers,
+    )
+    assert cur_all.json["data"][0]["actual"] == round(123.45 + 67.89, 2)
+    assert cur_n.json["data"][0]["actual"] == 67.89
+
+    # 缓存键纳入筛选维度：同一路径不同设备不串用（force_refresh=false 才写缓存）
+    from unittest.mock import AsyncMock, patch
+
+    with patch("app.routes.analytics.cache_service") as cache_mock:
+        cache_mock.get = AsyncMock(return_value=None)
+        cache_mock.set = AsyncMock(return_value=True)
+        for dev in ("L", "N"):
+            await test_client.get(
+                f"/api/v1/analytics/consumption/forecast-trend?year={year}&device_type={dev}",
+                headers=auth_headers,
+            )
+        keys = [str(call.args[2]) for call in cache_mock.set.await_args_list]
+    assert any(":L:" in key for key in keys)
+    assert any(":N:" in key for key in keys)

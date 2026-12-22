@@ -161,6 +161,13 @@
     <!-- 统计卡片 -->
     <div class="stats-grid">
       <div class="stat-card">
+        <div class="stat-label">预测消费总额（全年）</div>
+        <div class="stat-value">{{ formatCurrency(summary.year_forecast) }}</div>
+        <div class="stat-trend">
+          <span class="trend-label">{{ filters.year }}年 12 个月预测合计</span>
+        </div>
+      </div>
+      <div class="stat-card">
         <div class="stat-label">
           预测消费总额（{{ filters.month ? `${filters.year}年${filters.month}月` : '本月' }}）
         </div>
@@ -353,6 +360,7 @@ const pagination = reactive({
 // 统计数据
 const summary = reactive<ForecastSummary>({
   total_forecast: 0,
+  year_forecast: 0,
   actual_this_month: 0,
   month_over_month_change: 0,
   active_customer_count: 0,
@@ -613,6 +621,7 @@ const loadForecastData = async () => {
   const s = responseData.summary
   if (s) {
     summary.total_forecast = s.total_forecast || 0
+    summary.year_forecast = s.year_forecast || 0
     summary.actual_this_month = s.actual_this_month || 0
     summary.month_over_month_change = s.month_over_month_change || 0
     summary.active_customer_count = s.active_customer_count || 0
@@ -643,6 +652,8 @@ const loadTrendData = async () => {
     const res = await getConsumptionForecastTrend({
       year: filters.year,
       month: filters.month,
+      keyword: filters.keyword || undefined,
+      device_type: filters.deviceType || undefined,
       force_refresh: true,
     })
     trendData.value = res.data || []
@@ -940,7 +951,7 @@ onUnmounted(() => {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 14px;
 }
 
