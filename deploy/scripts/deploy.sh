@@ -643,6 +643,16 @@ run_migrations() {
 
     log_info "数据库迁移完成"
 
+    # 迁移后立即校验模型与运行库是否漂移：避免「alembic 成功但模型与库不一致」上线。
+    # 与 make db-migrate / CI 同一脚本；遗留对象/索引差异默认忽略，缺表缺列才失败。
+    log_step "校验 Schema 漂移..."
+    if ! $COMPOSE_CMD -f $COMPOSE_FILE run --rm --no-deps migrate \
+        python scripts/check_schema_drift.py; then
+        log_error "Schema 漂移校验失败（模型与运行库不一致）！"
+        return 1
+    fi
+    log_info "Schema 漂移校验通过"
+
     # 运行种子数据（幂等，已存在则跳过）
     log_step "初始化种子数据..."
     if ! run_one_shot_service seed; then

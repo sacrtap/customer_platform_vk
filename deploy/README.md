@@ -159,6 +159,27 @@ docker compose -f deploy/docker-compose.yml logs app | grep "CRM 运行期配置
 
 ---
 
+## 数据库迁移在部署链路中的位置
+
+`deploy/scripts/deploy.sh`（staging / production 均由 `.github/workflows/deploy.yml` 通过 SSH 调用）在启动应用前依次执行：
+
+| 顺序 | 步骤 | 内容 |
+|---|---|---|
+| 1 | `migrate` | `python -m alembic upgrade head` |
+| 2 | schema 漂移校验 | `python scripts/check_schema_drift.py`（缺表/缺列即失败，遗留对象/索引差异默认忽略）|
+| 3 | `seed` | `python scripts/seed.py`（幂等；会同步权限的 name / description / module）|
+| 4 | `cleanup` | 清理代码中已不再引用的弃用权限 |
+| 5 | `up -d app` | app 容器 command 再次执行 `alembic upgrade head` 后启动 uvicorn |
+
+要点：
+
+- `make db-migrate` **不是**部署流程的一部分，它是开发者本地等价物：`alembic upgrade head` + `check_schema_drift.py`，对应上表第 1-2 步。
+- CI 的 `pr-checks` / `e2e-full` 只跑 `alembic upgrade head` + `scripts/seed.py --reset`，不跑漂移校验；漂移校验出现在 `make db-migrate` 与部署链路中。
+- `deploy.sh --skip-migrate` 只跳过第 1 步（alembic），第 3 步 seed 仍会运行。
+- 权限定义的唯一事实源是 `scripts/seed.py` 的 `ALL_PERMISSIONS`：module 等元数据的修正既可由迁移显式完成，也会被每次部署的 seed 幂等同步兜住。
+
+---
+
 ## 升级注意：备份文件卷迁移
 
 备份文件目录已从 `/app/uploads/backups`（`/uploads` 静态根内，可被匿名下载）迁移到
