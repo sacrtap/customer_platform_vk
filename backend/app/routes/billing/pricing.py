@@ -221,19 +221,20 @@ async def update_pricing_rule(request: Request, rule_id: int):
     # 数据可见性（服务端强制）：无 customers:view_all 时仅可更新自己负责客户的规则
     scope_user_id = await customer_scope_user_id(request)
     if scope_user_id is not None:
-        from sqlalchemy import select
-
         from ...models.billing import PricingRule
         from ...models.customers import Customer
 
-        rule_row = (
+        current_customer_id = (
             await db.execute(select(PricingRule.customer_id).where(PricingRule.id == rule_id))
         ).scalar_one_or_none()
-        if rule_row is not None:
+
+        # customer_id 本身可更新（改挂客户）：目标客户同样要在可见范围内，
+        # 否则受限用户能把规则挪到自己看不见的客户下
+        for cid in {current_customer_id, data.get("customer_id")} - {None}:
             cust = (
                 await db.execute(
                     select(Customer).where(
-                        Customer.id == rule_row,
+                        Customer.id == cid,
                         Customer.deleted_at.is_(None),
                     )
                 )

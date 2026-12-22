@@ -138,6 +138,39 @@ Rendering code may format fields, but it must not redefine the payload contract.
 
 ---
 
+## 写接口字段白名单 ↔ 前端表单字段契约（静默丢弃 = 假成功）
+
+[来源: 2026-12-22 — 计费规则编辑弹窗改「客户名称」，提示更新成功但列表不变]
+
+**跨层契约（B 类）+ 变更传播失败（C 类）**：`PricingService.update_pricing_rule` 用
+`updatable` 白名单逐字段 `setattr`，白名单缺 `customer_id`；而前端 `PricingRuleModal`
+的客户选择器（`CustomerAutoComplete`）在编辑态可改，提交体里**一直带着 `customer_id`**，
+新建接口也支持该字段。结果：改客户 → 200「更新成功」→ 库里没变。白名单式更新对
+「多传的字段」默认静默丢弃，**不报错**，所以从接口返回、前端提示、日志三处都看不出来。
+
+### 检查项
+
+- [ ] 白名单型 update（`updatable` / `updatable_fields` 循环 `setattr`）改字段集合时，
+      以**前端提交体**为基准逐项核对，而不是只按「本次想改哪个字段」补一行
+- [ ] 前端表单在某字段 `:disabled`（如 `package_type` 编辑态禁用）也要核对：提交体里带着
+      它不代表后端会落库，值是原值才没暴露问题，一旦放开禁用立刻变假成功
+- [ ] 端到端断言落在**库里**，不是响应码：`PUT` 后直接查 DB 该列（
+      `test_update_pricing_rule_changes_customer`），再断言列表归属跟随（新客户查得到、
+      旧客户查不到）
+- [ ] 字段可改就带上它的**派生约束**：`customer_id` 可更新后，目标客户同样要过数据可见性
+      （`customer_scope_user_id`）与重叠校验，否则受限用户能把规则挪到自己看不见的客户下
+- [ ] 修完做一个**反向验证**：临时把白名单改回去跑新测试，必须失败（本次实测
+      `assert 99298 == 91446`），否则测试没锁住契约
+
+### 为什么不用「一律拒绝未知字段」
+
+`services/customers.py::bulk_update` 是更严格的形态（`invalid_fields` 非空直接抛 ValueError），
+能当场暴露契约漂移；白名单式 `setattr` 则在任何改字段的迭代里都留着同一个静默坑。
+存量端点不必批量改造，但**新增可更新字段时优先照 `invalid_fields` 口径**，并把上面的
+「反向验证」写进该字段的集成测试。
+
+---
+
 ## Checklist for Cross-Layer Features
 
 Before implementation:
