@@ -41,6 +41,8 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 15000 })
   await page.fill('input[field="username"], input[type="text"]', 'admin')
   await page.fill('input[field="password"], input[type="password"]', 'admin123')
+  // 勾选「记住我」：勾选后 token 才写入 localStorage，storageState 才能保存并复用登录态
+  await page.locator('label.arco-checkbox', { hasText: '记住我' }).click()
   await page.click('button[type="submit"], button:has-text("登录")')
   await page.waitForURL(/\/$|\/customers/, { timeout: 30000, waitUntil: 'domcontentloaded' })
 
