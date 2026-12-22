@@ -118,31 +118,9 @@
 
         <a-divider />
 
-        <div class="config-section">
-          <h4 class="section-title">预测范围</h4>
-          <div class="range-row">
-            <span class="range-label">应用方式</span>
-            <a-radio-group v-model="forecastParams.applyTo" type="button" size="medium">
-              <a-radio value="all">更新历史及后续月份</a-radio>
-              <a-radio value="future_only">仅后续月份</a-radio>
-            </a-radio-group>
-          </div>
-          <div class="range-row">
-            <span class="range-label">预测月数</span>
-            <a-select v-model="forecastParams.forecastMonths" style="width: 140px" size="medium">
-              <a-option :value="3">3 个月</a-option>
-              <a-option :value="6">6 个月</a-option>
-              <a-option :value="12">12 个月</a-option>
-              <a-option :value="24">24 个月</a-option>
-            </a-select>
-          </div>
-        </div>
-
-        <a-divider />
-
         <div class="config-section hint-section">
           <icon-info-circle />
-          <span>修改预测参数后，预测数据将重新计算，耗时取决于客户量级</span>
+          <span>保存单价后将按新单价重新计算预测数据，耗时取决于客户量级</span>
         </div>
       </div>
     </a-modal>
@@ -160,7 +138,7 @@
         <div class="progress-spinner">
           <a-spin :size="48" />
         </div>
-        <p class="progress-text">正在基于新参数重新计算预测值...</p>
+        <p class="progress-text">正在按新单价重新计算预测值...</p>
         <div class="progress-bar">
           <!-- Arco 2.x line progress 的 percent 按 0-1 比例渲染（内部再乘 100） -->
           <a-progress :percent="progressPercent / 100" :status="progressStatus" :animation="true" />
@@ -395,11 +373,6 @@ const priceConfig = ref<UnitPriceItem[]>([])
 const priceConfigBackup = ref<UnitPriceItem[]>([])
 const defaultPrices: Record<string, number> = { L: 14.5, N: 30, X: 30 }
 
-const forecastParams = reactive({
-  applyTo: 'all' as 'all' | 'future_only',
-  forecastMonths: 12,
-})
-
 // 加载价格配置
 const loadPriceConfig = async () => {
   try {
@@ -624,8 +597,6 @@ const loadForecastData = async () => {
     keyword: filters.keyword || undefined,
     device_type: filters.deviceType || undefined,
     force_refresh: true,
-    apply_to: forecastParams.applyTo,
-    forecast_months: forecastParams.forecastMonths,
   })
 
   const responseData = res.data || { forecasts: [], summary: null }
@@ -1256,19 +1227,6 @@ onUnmounted(() => {
 .price-unit {
   font-size: 13px;
   color: var(--muted);
-}
-
-.range-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 0;
-}
-
-.range-label {
-  font-size: 14px;
-  color: var(--ink);
-  min-width: 80px;
 }
 
 .hint-section {

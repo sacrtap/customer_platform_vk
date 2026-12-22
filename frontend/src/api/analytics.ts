@@ -363,9 +363,6 @@ export interface ForecastParams {
   keyword?: string
   device_type?: string
   force_refresh?: boolean
-  apply_to?: 'all' | 'future_only'
-  forecast_months?: number
-  forecast_until?: string
 }
 
 export function getConsumptionForecast(params?: ForecastParams) {

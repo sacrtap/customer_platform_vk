@@ -243,3 +243,15 @@ export interface DataReadiness { months_with_data, total_months_target, customer
 - **趋势图范围由筛选决定**：年份 + 月份是唯一范围来源，前端 `loadTrendData` 只传 `year`/`month`；
   若再传 `forecast_months=12`，会把「2027 全年」截成 1–11 月（`end = 当前月 + 11`）。
 - 回归测试：`test_forecast_trend_follows_filters`（全年 12 条 1–12 月；`month=3` 仅 1 条）。
+
+## 重新预测的触发方式
+
+预测不落库：`_build_forecast_models` 每次请求实时计算，无持久化快照、无后台批量任务。
+因此「重新预测」就是一次带 `force_refresh=true` 的查询，触发点：
+
+- 「预测参数」弹窗（现只剩单价配置）→「保存并重新预测」：`PUT /consumption/price-config` 成功后
+  立即 `loadData()`，按新单价重算并刷新明细/汇总/图表（主要触发点）。
+- 页面「查询」「刷新」按钮：按当前筛选重算。
+- 年份/月份/设备/客户筛选变更：随查询即时重算。
+
+换单价后不需要额外任务，也不需要清缓存：前端所有预测请求带 `force_refresh=true`。
