@@ -306,3 +306,27 @@ async def test_forecast_invalid_month_and_year_params(
         headers=auth_headers,
     )
     assert response.status == 200, response.body
+
+
+@pytest.mark.asyncio
+async def test_forecast_trend_follows_filters(
+    test_client, auth_headers, forecast_customers, mock_cache
+):
+    """趋势范围由年份+月份筛选决定：全年 1-12 月，指定月仅该月"""
+    year = cst_today().year
+
+    _, full = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast-trend?year={year}&force_refresh=true",
+        headers=auth_headers,
+    )
+    assert full.status == 200, full.body
+    assert [item["month"] for item in full.json["data"]] == [
+        f"{year}-{m:02d}" for m in range(1, 13)
+    ]
+
+    _, single = await test_client.get(
+        f"/api/v1/analytics/consumption/forecast-trend?year={year}&month=3&force_refresh=true",
+        headers=auth_headers,
+    )
+    assert single.status == 200, single.body
+    assert [item["month"] for item in single.json["data"]] == [f"{year}-03"]

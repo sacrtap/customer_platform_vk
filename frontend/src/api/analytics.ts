@@ -377,6 +377,7 @@ export function getConsumptionForecast(params?: ForecastParams) {
 
 export function getConsumptionForecastTrend(params?: {
   year?: number
+  month?: number
   force_refresh?: boolean
   apply_to?: 'all' | 'future_only'
   forecast_months?: number

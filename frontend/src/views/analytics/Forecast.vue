@@ -661,16 +661,15 @@ const loadReadiness = async () => {
   }
 }
 
-// 加载趋势数据（全年 12 个月预测 vs 实际）
+// 加载趋势数据：全年显示该年 1-12 月，选中月份只显示该月
 const trendData = ref<ForecastTrendItem[]>([])
 
 const loadTrendData = async () => {
   try {
     const res = await getConsumptionForecastTrend({
       year: filters.year,
+      month: filters.month,
       force_refresh: true,
-      apply_to: forecastParams.applyTo,
-      forecast_months: forecastParams.forecastMonths,
     })
     trendData.value = res.data || []
   } catch {

@@ -239,3 +239,7 @@ export interface DataReadiness { months_with_data, total_months_target, customer
 - 路由层不得裸 `int(request.args.get(...))`：非法/越界值回退默认（month→None，year→当前年），
   否则手改 URL 或旧前端缓存会直接 500 全局错误页（Sanic 的英文 Internal Server Error 页）。
 - 回归测试：`test_forecast_invalid_month_and_year_params`（`month=全年/13/abc`、`year=abc` → 200）。
+- `forecast-trend` 也接受 `month`（1–12）：提供时只返回该月，忽略 `apply_to`/`forecast_months`/`forecast_until`。
+- **趋势图范围由筛选决定**：年份 + 月份是唯一范围来源，前端 `loadTrendData` 只传 `year`/`month`；
+  若再传 `forecast_months=12`，会把「2027 全年」截成 1–11 月（`end = 当前月 + 11`）。
+- 回归测试：`test_forecast_trend_follows_filters`（全年 12 条 1–12 月；`month=3` 仅 1 条）。

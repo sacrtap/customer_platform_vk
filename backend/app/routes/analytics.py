@@ -956,9 +956,10 @@ async def forecast_consumption(request: Request):
 @auth_required
 @require_permission("analytics:view")
 async def get_consumption_forecast_trend(request: Request):
-    """获取全年 12 个月预测 vs 实际消费趋势"""
+    """获取全年 12 个月预测 vs 实际消费趋势（month 指定时只返回该月）"""
     force_refresh = request.args.get("force_refresh", "").lower() == "true"
     year = _safe_int_arg(request.args.get("year"), datetime.utcnow().year, 1970, 9999)
+    month = _safe_int_arg(request.args.get("month"), None, 1, 12)
     apply_to = request.args.get("apply_to", "all")
     forecast_months = request.args.get("forecast_months")
     forecast_until = request.args.get("forecast_until")
@@ -968,7 +969,7 @@ async def get_consumption_forecast_trend(request: Request):
 
     # 数据可见性（服务端强制）
     scope_user_id = await customer_scope_user_id(request)
-    cache_key = f"fctrend:v2:{year}:{apply_to}:{forecast_months or 0}:{forecast_until or ''}:scope:{scope_user_id or 'all'}"
+    cache_key = f"fctrend:v3:{year}:{month or 0}:{apply_to}:{forecast_months or 0}:{forecast_until or ''}:scope:{scope_user_id or 'all'}"
     cached = (
         await cache_service.get("analytics_prediction_forecast", cache_key)
         if not force_refresh
@@ -986,6 +987,7 @@ async def get_consumption_forecast_trend(request: Request):
         forecast_months=forecast_months,
         forecast_until=forecast_until,
         mine_user_id=scope_user_id,
+        month=month,
     )
 
     result = {"code": 0, "message": "success", "data": trend}

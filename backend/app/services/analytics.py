@@ -2277,6 +2277,7 @@ class AnalyticsService:
         forecast_months: Optional[int] = None,
         forecast_until: Optional[str] = None,
         mine_user_id: Optional[int] = None,
+        month: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """获取预测 vs 实际消费趋势
 
@@ -2286,6 +2287,7 @@ class AnalyticsService:
             forecast_months: 预测月份数（从起始月开始）
             forecast_until: 截止月份 YYYY-MM
             mine_user_id: 数据可见性约束（服务端强制）
+            month: 指定月份（1-12）；提供时只返回该月，忽略范围参数
 
         未来各月预测金额 = Σ(活跃客户基准月金额 × 该月同比季节因子)；
         实盘为已发生消费（total_cost）。
@@ -2299,34 +2301,38 @@ class AnalyticsService:
         today = cst_today()
         cur = (today.year, today.month)
 
-        # 起点：全年从 1 月；仅后续月份从当前月（跨年时该年从 1 月起）
-        if apply_to == "future_only" and year == cur[0]:
-            start = cur
+        if month is not None:
+            # 图表跟随月份筛选：单月只看该月
+            months = [(year, month)]
         else:
-            start = (year, 1)
+            # 起点：全年从 1 月；仅后续月份从当前月（跨年时该年从 1 月起）
+            if apply_to == "future_only" and year == cur[0]:
+                start = cur
+            else:
+                start = (year, 1)
 
-        # 终点：forecast_until 精确指定；forecast_months 从当前月起算 N 个月（可跨年）；默认全年
-        if forecast_until:
-            try:
-                ey, em = map(int, forecast_until.split("-"))
-                end = (ey, em)
-            except (ValueError, TypeError):
+            # 终点：forecast_until 精确指定；forecast_months 从当前月起算 N 个月（可跨年）；默认全年
+            if forecast_until:
+                try:
+                    ey, em = map(int, forecast_until.split("-"))
+                    end = (ey, em)
+                except (ValueError, TypeError):
+                    end = (year, 12)
+            elif forecast_months and forecast_months > 0:
+                idx = cur[0] * 12 + cur[1] - 1 + min(forecast_months, 24) - 1
+                end = (idx // 12, idx % 12 + 1)
+            else:
                 end = (year, 12)
-        elif forecast_months and forecast_months > 0:
-            idx = cur[0] * 12 + cur[1] - 1 + min(forecast_months, 24) - 1
-            end = (idx // 12, idx % 12 + 1)
-        else:
-            end = (year, 12)
 
-        if end < start:
-            return []
+            if end < start:
+                return []
 
-        months = []
-        idx = start[0] * 12 + start[1] - 1
-        end_idx = end[0] * 12 + end[1] - 1
-        while idx <= end_idx:
-            months.append((idx // 12, idx % 12 + 1))
-            idx += 1
+            months = []
+            idx = start[0] * 12 + start[1] - 1
+            end_idx = end[0] * 12 + end[1] - 1
+            while idx <= end_idx:
+                months.append((idx // 12, idx % 12 + 1))
+                idx += 1
 
         # 一次性计算未来各月预测总额与展示参数（口径与 forecast_consumption / summary 一致）
         month_details = await self._forecast_month_details(months, mine_user_id=mine_user_id)
