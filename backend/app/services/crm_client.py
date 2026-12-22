@@ -36,6 +36,12 @@ PAGE_SIZE = 100
 
 TOKEN_TTL_PREFIX = "crm_token"
 
+# 上游「记录不可访问」业务码（HTTP 200 仍表示拒绝）：
+#   100100 active_record/record_not_found —— 无查看权限或对象不存在
+#   100112 errors/common_pool_entity_not_accessed —— 已流入公海
+# 这类是业务状态而非服务故障，必须与其它上游失败区分，否则页面只能显示「系统繁忙」。
+UPSTREAM_INACCESSIBLE_CODES = frozenset({100100, 100112})
+
 
 class CrmError(Exception):
     """CRM 集成错误基类"""
@@ -273,6 +279,8 @@ class CrmClient:
         if resp.status_code >= 400:
             raise CrmUpstreamError(f"CRM {action}失败（HTTP {resp.status_code}, code={code}）")
         if code != 0:
+            if code in UPSTREAM_INACCESSIBLE_CODES:
+                raise CrmNotFoundError(f"CRM {action}不可访问（业务 code={code}）")
             raise CrmUpstreamError(f"CRM {action}失败（业务 code={code}）")
         data = payload.get("data")
         if data is None:

@@ -142,3 +142,29 @@ text_asset_3565dc_display（行业中文）`
 customer_id / customer_name / status_* …`
 
 > `updated_at` 不随新增回款变化（见第 5 节），不能当增量依据。
+
+## 10. 客户详情「不可访问」是 HTTP 200 + 业务码，不是 4xx
+
+2026-12-22 用页面已保存凭据实测（同一账号对其余客户 detail 返回 `code=0`，不是接口整体不可用）：
+
+```
+GET /api/v2/customers/781473755 → {"code":100112,"message":"亲~ 你所访问的资源已经流入公海！",
+                                   "error":"errors/common_pool_entity_not_accessed"}
+GET /api/v2/customers/3694      → {"code":100100,"message":"您没有权限查看该对象或该对象不存在。",
+                                   "error":"active_record/record_not_found"}
+```
+
+契约（`UPSTREAM_INACCESSIBLE_CODES = {100100, 100112}`）：
+
+1. `_parse_response` 把这两个码抛成 `CrmNotFoundError`（其余非 0 码仍是 `CrmUpstreamError`），
+   让「业务状态拒绝」与「上游服务故障」在类型上分开。
+2. 绑定路由据此回 409 + 固定可读文案（「已流入公海或不可访问，请先在 CRM 确认归属并重新同步目录」）。
+   若沿用 `CrmUpstreamError` → 路由回 502/`50001` → 前端统一显示「系统繁忙，请稍后重试」，
+   用户无法判断该去 CRM 处理还是稍后重试。
+3. **客户列表 `/api/v2/customers` 仍包含公海客户**（镜像 `last_seen_at` 照常刷新），
+   候选推荐无法预判，也不要在列表侧猜公海；只在绑定复核的详情业务码处处理。
+4. 上游 `message` 是口语化中文（「亲~ …」），不要直接透传给业务页面，路由给固定文案。
+
+> 事故：候选来自本地镜像 → 绑定复核命中 100112 → 502 → 页面「系统繁忙」，
+> 运营以为是系统故障，反复重试。回归测试 `test_binding_route_explains_common_pool_customer`。
+
