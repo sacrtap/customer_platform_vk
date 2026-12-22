@@ -1554,3 +1554,45 @@ CRM回款列表关联crm_customers返回owner_name，前端在CRM客户列后新
 
 - 创建 PR 触发全量 CI（覆盖率≥50%、集成测试、前端 build、E2E）
 - 其他环境部署时执行 make db-migrate 使 c8d9e0f1a2b3 生效
+
+
+## Session 62: 侧边栏折叠态浮层补齐与导航结构收口
+<!-- trellis-session: v=2 fp=ad6f4646eecb5ef6 -->
+
+**Date**: 2026-12-22
+**Task**: 侧边栏折叠态浮层补齐与导航结构收口
+**Branch**: `refactor/system-menu-groups`
+
+### Summary
+
+修复折叠态只有系统管理有悬浮子菜单的交互不一致，随后把三套子菜单实现收口为 NAV_SECTIONS 单一事实源与单一模板，并补齐导航结构与 AppSidebar 渲染测试。
+
+### Main Changes
+
+- a261f33：结算管理与客户分析改为数据驱动（billingItems/analyticsItems），折叠态补 .flyout，移除 11 个硬编码按钮
+- 1625943：spec 记录折叠态子菜单契约（6 个父级清单、subnav 与 flyout 同源、.nav-item-wrap 陷阱、验证动作）
+- 98a187c：新增 constants/navigation.ts（NAV_SECTIONS）统一侧边栏/全局搜索/高亮派生；AppSidebar 757→553 行、useAppLayout 278→148 行；删除 systemGroupOfPath 与 isBillingPath 两个特判
+- 98a187c：新增 navigation.test.ts（6 父级、key 唯一、matchesMenuItem、权限过滤）与 AppSidebar.test.ts（折叠态逐组浮层且条目与 subnav 一致、移开消失、点击跳转）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a261f33` | fix(sidebar): 折叠态为结算管理与客户分析补悬浮子菜单 |
+| `1625943` | docs(spec): 记录折叠态子菜单契约与侧边栏盘点清单 |
+| `98a187c` | refactor(sidebar): 六个可折叠父级收口为单一导航结构与单一模板 |
+
+### Testing
+
+- [OK] pnpm vitest run 全量 44 files / 362 tests 通过（首跑 1 例 mountDialog 时序 flaky，复跑两遍全过）
+- [OK] pnpm type-check、eslint、prettier --check 通过；pre-push 钩子全绿
+- [OK] 浏览器实测：4 section / 6 父级 / 折叠态 6 组浮层 left=65 / /roles 自动展开账号与权限 / /system/invoice-logs 高亮结算管理 / 全局搜索与单层入口跳转正常
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 创建 PR 触发全量 CI（覆盖率、集成测试、E2E）
+- 其他环境部署时执行 make db-migrate 使 alembic c8d9e0f1a2b3 生效

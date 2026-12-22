@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 61
+- **Total Sessions**: 62
 - **Last Active**: 2026-12-22
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1556 | Active |
+| `journal-1.md` | ~1598 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 62 | 2026-12-22 | 侧边栏折叠态浮层补齐与导航结构收口 | `a261f33`, `1625943`, `98a187c` | `refactor/system-menu-groups` |
 | 61 | 2026-12-22 | 系统管理菜单四分组重构与权限 module 归位 | `61e05ce`, `5ea3301`, `4601c61`, `b522611` | `refactor/system-menu-groups` |
 | 60 | 2026-12-22 | 预测消费全年总额卡片与筛选口径修复 | `fe26c8b` | `main` |
 | 59 | 2026-12-21 | 消耗分析 KPI 卡片改为周期内平均客单价 | `4ff395c` | `feat/analytics-avg-order-value` |
