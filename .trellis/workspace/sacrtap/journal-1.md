@@ -1485,3 +1485,25 @@ CRM回款列表关联crm_customers返回owner_name，前端在CRM客户列后新
 ### Status
 
 [OK] **Completed**
+
+
+## Session 60: 预测消费全年总额卡片与筛选口径修复
+<!-- trellis-session: v=2 fp=95d9e2e388441b34 -->
+
+**Date**: 2026-12-22
+**Task**: 预测消费全年总额卡片与筛选口径修复
+**Branch**: `main`
+
+### Summary
+
+新增「预测消费总额（全年）」卡片（5 卡布局置首）；全年口径改为与趋势图严格一致：已结束月实盘 + 当前月 max(模型,实盘) + 未来月模型，保证全年卡片 = 趋势 12 柱之和（2026 ¥5,806,782.50 / 2027 ¥9,043,991.98）；修复设备类型/客户筛选未作用于本月实盘、环比与趋势图预测/实盘线的问题，trend 端点补三筛选、cache_key 升 fctrend:v4 与 fc:v2 分列 customer_id/keyword；新增 month_actuals 一条 SQL 按 CST 月分桶。验证：集成 7、unit 1112、e2e 14、ruff/pyright/vue-tsc/eslint 全过，浏览器实测两年卡片与筛选收窄无 JS 错误。PR #164 已 squash 合并。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `fe26c8b` | feat(analytics): 预测消费新增全年总额卡片并修复设备/客户筛选 (#164) |
+
+### Status
+
+[OK] **Completed**
