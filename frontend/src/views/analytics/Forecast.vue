@@ -141,7 +141,10 @@
         <p class="progress-text">正在按新单价重新计算预测值...</p>
         <div class="progress-bar">
           <!-- Arco 2.x line progress 的 percent 按 0-1 比例渲染（内部再乘 100） -->
-          <a-progress :percent="progressPercent / 100" :status="progressStatus" :animation="true" />
+          <a-progress :percent="progressPercent / 100" :status="progressStatus" :animation="true">
+            <!-- Arco 默认用 NP.times 直接拼接，插值中间值会出现长小数；固定两位小数 -->
+            <template #text="{ percent }">{{ (percent * 100).toFixed(2) }}%</template>
+          </a-progress>
         </div>
         <p class="progress-hint">
           <template v-if="progressPercent < 30">正在加载单价配置...</template>
