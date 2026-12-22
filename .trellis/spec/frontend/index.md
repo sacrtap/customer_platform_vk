@@ -9,7 +9,7 @@
 Before writing frontend code, read and follow:
 
 - [ ] [Directory Structure](./directory-structure.md) — Module-based layout, naming conventions, where files go
-- [ ] [Component Guidelines](./component-guidelines.md) — Modal form pattern, `<script setup lang="ts">`, props/emits
+- [ ] [Component Guidelines](./component-guidelines.md) — Modal form pattern, `<script setup lang="ts">`, props/emits, 菜单与权限分组契约（常量单一事实源、code 前缀分组、折叠态浮层）
 - [ ] [Hook Guidelines](./hook-guidelines.md) — Composable patterns, naming, page-level logic extraction
 - [ ] [State Management](./state-management.md) — Pinia stores, page state, localStorage, caching
 - [ ] [Type Safety](./type-safety.md) — Type organization, nullable fields, generics, forbidden `any`

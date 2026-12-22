@@ -45,3 +45,37 @@
 ## 回滚点
 
 - 提交前 `git stash` 可整体回退；本任务单次提交，`git revert <sha>` 即恢复。
+
+---
+
+## 验收结果（2026-12-22）
+
+**目标**：系统管理 12 项平铺 → 4 个折叠分组；折叠态子菜单可达；权限弹窗分组与侧边栏对齐。
+
+**改动文件**
+
+| 文件 | 变更 |
+|---|---|
+| `frontend/src/constants/systemMenu.ts` | 新增，菜单单一事实源 |
+| `frontend/src/constants/__tests__/systemMenu.test.ts` | 新增，3 例 |
+| `frontend/src/components/layout/AppSidebar.vue` | 系统管理区改数据驱动 + flyout（+111/−263） |
+| `frontend/src/composables/useAppLayout.ts` | navSections 派生、submenuForPath、展开恢复（+41/−105） |
+| `frontend/src/views/roles/permissionGroups.ts` | 菜单域归属 + 子区（+107/−32） |
+| `frontend/src/views/roles/__tests__/permissionGroups.test.ts` | 更新 1 例、新增 5 例 |
+
+**静态检查**：`pnpm type-check` 通过；`eslint` 改动文件 0 issue；`prettier --check` 通过。
+
+**单测**：`pnpm vitest run`（systemMenu + permissionGroups + GlobalSearch）= 3 files / 32 tests 全通过。
+
+**实测（headless 浏览器，localhost:5173 + 后端 8000）**
+
+| 场景 | 结果 |
+|---|---|
+| 展开态侧边栏 | 系统管理下只有 4 个父级；业务配置展开后 4 个子项齐全 |
+| 折叠态 hover | `.flyout` 尺寸 148×101，left=65 未被裁剪，显示「API-Key / 余额白名单」 |
+| flyout 点击 | 跳转 `/system/balance-whitelist` 并渲染列表页 |
+| 父级高亮 + 自动展开 | `/roles` → 账号与权限 active/expanded；`/system/invoice-logs` → 结算管理 active/expanded |
+| 权限弹窗 | 9 张卡片：客户管理 8 / 结算管理 32（含 VR 子区、`billing:recharge_revoke`）/ CRM 5 / 客户分析 4 / 业务配置 13（4 子区）/ 账号与权限 14（2 子区）/ 开放接口 5（2 子区）/ 数据与运维 5（平铺）/ 文件管理 3。合计 89 = 数据库权限总数，无丢失 |
+| 全局搜索 | 输入「余额白名单」→ 结果「开放接口 / 余额白名单」 |
+
+**遗留**：后端 `permissions.module` 仍有历史错位（5 个业务 manage 码挂在 `system`），本次由前端 code 前缀收敛；若要根治需数据迁移，另行评估。

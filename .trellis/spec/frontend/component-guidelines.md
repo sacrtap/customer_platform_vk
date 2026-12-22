@@ -967,3 +967,15 @@ filters.month = selectedMonth.value || undefined
 ```
 
 验证方式：浏览器实测选中「全年」后请求 URL 不含 `month`；后端非法参数应返回 200/400 而非 500。
+
+---
+
+## 菜单与权限分组契约
+
+侧边栏菜单、全局搜索（`navSections`）、角色权限弹窗分组共用一份事实源 `src/constants/systemMenu.ts`（`SYSTEM_MENU_GROUPS`）。新增/调整系统管理入口时只改这份常量，三处自动跟随；不要在 `AppSidebar.vue` 模板里再写一份硬编码（历史漂移就是这么产生的：搜索里缺「余额白名单」、`套餐方案` 与侧边栏 `包年套餐` 不同名）。
+
+**权限分组按 code 前缀，不按 `permissions.module`。** 后端该字段有历史错位：`industry_types:manage` / `api_keys:manage` / `balance_whitelist:manage` / `erp_systems:manage` / `cooperation_statuses:manage` 的 module 都是 `system`，而同名业务的 import/export 码是独立 module。`permissionGroups.ts` 的 `SYSTEM_SUB_PREFIXES` 负责收敛；新增权限码时若落在系统域，确认前缀能命中，否则会平铺进「数据与运维」。
+
+**折叠态子菜单**：`.nav` 的 `overflow-y: auto` 会让 `overflow-x` 计算为 auto 并裁剪绝对定位浮层，折叠态必须放开为 `visible`（见 `AppSidebar.vue` 的 `shortcut:` 注释）；折叠态下 `toggleSubmenu` 直接 return，父级只能靠 hover 浮层（`.flyout`）落地，模板里不能只写 `v-show="expandedSubmenu === key && !sidebarCollapsed"`。
+
+**新增可折叠分组的三个联动点**：`SYSTEM_MENU_GROUPS` 常量、`useAppLayout.ts` 的 `submenuForPath`（高亮与自动展开共用）、`permissionGroups.ts` 的卡片归属。漏掉第二点表现为「进了页面父级不亮、组不自动展开」。
