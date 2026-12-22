@@ -75,6 +75,28 @@ def test_frontend_permission_codes_exist_in_seed():
     assert not missing, f"前端引用了 seed 中不存在的权限码：\n{missing}"
 
 
+# 唯一刻意例外：同步任务管理属于「数据与运维」系统页，module 归 system。
+_MODULE_PREFIX_EXCEPTIONS: set[str] = {"sync_tasks:manage"}
+
+
+def test_seed_permission_module_matches_code_prefix():
+    """权限码的 module 必须等于命名空间前缀（code.split(':')[0]）。
+
+    历史缺陷：industry_types / cooperation_statuses / erp_systems /
+    balance_whitelist / api_keys 五个业务的 manage 码，module 曾被统一写成
+    system，于是权限清单里「同一业务的 manage 码与 import/export 码」分裂成
+    两张卡（数据层于 alembic c8d9e0f1a2b3 归位）。此断言防止复发。
+    """
+    from scripts.seed import ALL_PERMISSIONS
+
+    drift = [
+        (code, module)
+        for code, _name, _desc, module in ALL_PERMISSIONS
+        if code not in _MODULE_PREFIX_EXCEPTIONS and code.split(":")[0] != module
+    ]
+    assert not drift, f"module 与权限码前缀不一致，应归位到业务模块：{drift}"
+
+
 # ========== 反向断言：登录可访问的端点必须显式登记 ==========
 #
 # 正向断言防「引用了不存在的码」，反向断言防「有端点却没有任何码」——

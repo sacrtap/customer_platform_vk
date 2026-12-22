@@ -974,7 +974,7 @@ filters.month = selectedMonth.value || undefined
 
 侧边栏菜单、全局搜索（`navSections`）、角色权限弹窗分组共用一份事实源 `src/constants/systemMenu.ts`（`SYSTEM_MENU_GROUPS`）。新增/调整系统管理入口时只改这份常量，三处自动跟随；不要在 `AppSidebar.vue` 模板里再写一份硬编码（历史漂移就是这么产生的：搜索里缺「余额白名单」、`套餐方案` 与侧边栏 `包年套餐` 不同名）。
 
-**权限分组按 code 前缀，不按 `permissions.module`。** 后端该字段有历史错位：`industry_types:manage` / `api_keys:manage` / `balance_whitelist:manage` / `erp_systems:manage` / `cooperation_statuses:manage` 的 module 都是 `system`，而同名业务的 import/export 码是独立 module。`permissionGroups.ts` 的 `SYSTEM_SUB_PREFIXES` 负责收敛；新增权限码时若落在系统域，确认前缀能命中，否则会平铺进「数据与运维」。
+**权限的归属键是权限码命名空间前缀。** 后端 `permissions.module` 必须等于 `code.split(':')[0]`（唯一刻意例外：`sync_tasks:manage` 归 `system`，它是「数据与运维」系统页的运维操作），由 `backend/tests/unit/test_permission_drift.py::test_seed_permission_module_matches_code_prefix` 静态守护。历史缺陷是 `industry_types:manage` / `cooperation_statuses:manage` / `erp_systems:manage` / `balance_whitelist:manage` / `api_keys:manage` 的 module 被写成 `system`，使同一业务的 manage 与 import/export 码分裂成两张权限卡；数据层已由 alembic `c8d9e0f1a2b3` 归位（生产 `make db-migrate` 只跑 alembic 不跑 seed，故必须有迁移而非依赖 seed 同步）。前端 `SYSTEM_SUB_PREFIXES` 仍按 code 前缀判定，因为一张菜单卡要聚合多个业务 module（业务配置 = tags + industry_types + cooperation_statuses + erp_systems），同时对新码 module 未及时归位保持容错；新增系统域权限码时确认前缀能命中，否则会平铺进「数据与运维」。
 
 **折叠态子菜单**：`.nav` 的 `overflow-y: auto` 会让 `overflow-x` 计算为 auto 并裁剪绝对定位浮层，折叠态必须放开为 `visible`（见 `AppSidebar.vue` 的 `shortcut:` 注释）；折叠态下 `toggleSubmenu` 直接 return，父级只能靠 hover 浮层（`.flyout`）落地，模板里不能只写 `v-show="expandedSubmenu === key && !sidebarCollapsed"`。
 

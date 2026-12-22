@@ -59,8 +59,9 @@ export const MODULE_ORDER: string[] = [
 
 /**
  * 系统域子区的前缀规则：key 为 systemMenu 的 item.key，value 为该页面的权限码前缀。
- * 后端 permissions.module 历史上未按业务对象归位（业务 manage 码挂在 system 下），
- * 因此这里以 code 前缀而非 module 判定归属，避免依赖脏数据。
+ * 一张菜单卡聚合多个业务 module（如业务配置 = tags + industry_types + cooperation_statuses
+ * + erp_systems），按 code 前缀归属一次命中，且新码 module 未及时归位时仍能落对子区。
+ * （历史 module 错位已由 alembic c8d9e0f1a2b3 归位，此处不再是为绕脏数据。）
  */
 const SYSTEM_SUB_PREFIXES: Record<string, string[]> = {
   tags: ['tags:'],
