@@ -31,7 +31,8 @@
             style="width: 120px"
             @change="loadData"
           >
-            <a-option :value="undefined">全年</a-option>
+            <!-- Arco Select 的 option value 为 undefined 时无法区分「全年」，会被当作 label 回传 -->
+            <a-option :value="0">全年</a-option>
             <a-option :value="1">1 月</a-option>
             <a-option :value="2">2 月</a-option>
             <a-option :value="3">3 月</a-option>
@@ -350,7 +351,8 @@ const filters = reactive({
 })
 
 const selectedYear = ref<Date | string | { year: () => number }>(new Date())
-const selectedMonth = ref<number | undefined>(undefined)
+// 0 = 全年（Arco Select 的 option value 不能用 undefined，否则回传 label）
+const selectedMonth = ref<number>(0)
 
 const forecastChartRef = ref<HTMLElement>()
 const deviceChartRef = ref<HTMLElement>()
@@ -580,7 +582,7 @@ const methodLabel = (m: string) => {
 // 重置
 const handleReset = () => {
   selectedYear.value = new Date()
-  selectedMonth.value = undefined
+  selectedMonth.value = 0
   filters.keyword = ''
   filters.deviceType = ''
   filters.year = new Date().getFullYear()
@@ -603,7 +605,7 @@ const loadData = async () => {
     } else {
       filters.year = new Date().getFullYear()
     }
-    filters.month = selectedMonth.value
+    filters.month = selectedMonth.value || undefined
 
     await loadForecastData()
     await loadReadiness()

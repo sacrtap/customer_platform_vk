@@ -23,6 +23,17 @@ logger = logging.getLogger(__name__)
 analytics = Blueprint("analytics", url_prefix="/api/v1/analytics")
 
 
+def _safe_int_arg(value, default, minimum, maximum):
+    """解析整数查询参数：非数字/越界回退默认值，避免 int() 抛错导致 500"""
+    try:
+        num = int(value) if value not in (None, "") else default
+    except (TypeError, ValueError):
+        return default
+    if num is None or not (minimum <= num <= maximum):
+        return default
+    return num
+
+
 @analytics.route("/consumption/trend", methods=["GET"])
 @auth_required
 @require_permission("analytics:view")
@@ -879,9 +890,8 @@ async def forecast_consumption(request: Request):
     返回预测明细列表（当前 CST 月整月预测）和汇总统计。
     """
     force_refresh = request.args.get("force_refresh", "").lower() == "true"
-    year = int(request.args.get("year", datetime.utcnow().year))
-    month_str = request.args.get("month")
-    month = int(month_str) if month_str else None
+    year = _safe_int_arg(request.args.get("year"), datetime.utcnow().year, 1970, 9999)
+    month = _safe_int_arg(request.args.get("month"), None, 1, 12)
     customer_id = request.args.get("customer_id")
     keyword = request.args.get("keyword")
     device_type = request.args.get("device_type")
@@ -948,7 +958,7 @@ async def forecast_consumption(request: Request):
 async def get_consumption_forecast_trend(request: Request):
     """获取全年 12 个月预测 vs 实际消费趋势"""
     force_refresh = request.args.get("force_refresh", "").lower() == "true"
-    year = int(request.args.get("year", datetime.utcnow().year))
+    year = _safe_int_arg(request.args.get("year"), datetime.utcnow().year, 1970, 9999)
     apply_to = request.args.get("apply_to", "all")
     forecast_months = request.args.get("forecast_months")
     forecast_until = request.args.get("forecast_until")

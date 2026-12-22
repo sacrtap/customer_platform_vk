@@ -231,3 +231,11 @@ export interface DataReadiness { months_with_data, total_months_target, customer
 - 页面 `frontend/src/views/analytics/Forecast.vue`：标题"预测消费"，含数据就绪度横幅、置信度标签、趋势图（实盘/预测区分）、设备拆解图、明细表（方法+活跃标注）
 - 侧边栏/布局：`AppSidebar.vue`、`useAppLayout.ts` 中"预测回款"→"预测消费"
 - 旧接口 `/analytics/prediction/*` 保留兼容（旧函数 getMonthlyPrediction/getPredictionTrend 仍在）
+
+## 查询参数契约（year / month）
+
+- `month` 不传 = 全年汇总；`1..12` = 指定月。前端「全年」选项必须以「不传」表达，
+  不能把 label 当值（Arco Select 陷阱详见 `guides` → `frontend/component-guidelines.md`）。
+- 路由层不得裸 `int(request.args.get(...))`：非法/越界值回退默认（month→None，year→当前年），
+  否则手改 URL 或旧前端缓存会直接 500 全局错误页（Sanic 的英文 Internal Server Error 页）。
+- 回归测试：`test_forecast_invalid_month_and_year_params`（`month=全年/13/abc`、`year=abc` → 200）。

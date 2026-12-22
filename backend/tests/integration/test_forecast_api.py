@@ -281,3 +281,28 @@ async def test_forecast_trend_24_months_cross_year(
     assert past["base_total"] is None
     assert past["season_factor"] is None
     assert past["active_customer_count"] is None
+
+
+@pytest.mark.asyncio
+async def test_forecast_invalid_month_and_year_params(
+    test_client, auth_headers, forecast_customers, mock_cache
+):
+    """非法 month/year 查询参数回退默认值而非 500（前端「全年」曾回传 label「全年」）"""
+    _, base = await test_client.get(
+        "/api/v1/analytics/consumption/forecast?force_refresh=true", headers=auth_headers
+    )
+    assert base.status == 200, base.body
+
+    for param in ("month=%E5%85%A8%E5%B9%B4", "month=13", "month=abc", "year=abc"):
+        request, response = await test_client.get(
+            f"/api/v1/analytics/consumption/forecast?force_refresh=true&{param}",
+            headers=auth_headers,
+        )
+        assert response.status == 200, response.body
+        assert response.json["data"]["forecasts"] == base.json["data"]["forecasts"]
+
+    request, response = await test_client.get(
+        "/api/v1/analytics/consumption/forecast-trend?year=abc&force_refresh=true",
+        headers=auth_headers,
+    )
+    assert response.status == 200, response.body
