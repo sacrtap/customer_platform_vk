@@ -23,6 +23,17 @@ logger = logging.getLogger(__name__)
 analytics = Blueprint("analytics", url_prefix="/api/v1/analytics")
 
 
+def _safe_int_arg(value, default, minimum, maximum):
+    """解析整数查询参数：非数字/越界回退默认值，避免 int() 抛错导致 500"""
+    try:
+        num = int(value) if value not in (None, "") else default
+    except (TypeError, ValueError):
+        return default
+    if num is None or not (minimum <= num <= maximum):
+        return default
+    return num
+
+
 @analytics.route("/consumption/trend", methods=["GET"])
 @auth_required
 @require_permission("analytics:view")
@@ -879,9 +890,8 @@ async def forecast_consumption(request: Request):
     返回预测明细列表（当前 CST 月整月预测）和汇总统计。
     """
     force_refresh = request.args.get("force_refresh", "").lower() == "true"
-    year = int(request.args.get("year", datetime.utcnow().year))
-    month_str = request.args.get("month")
-    month = int(month_str) if month_str else None
+    year = _safe_int_arg(request.args.get("year"), datetime.utcnow().year, 1970, 9999)
+    month = _safe_int_arg(request.args.get("month"), None, 1, 12)
     customer_id = request.args.get("customer_id")
     keyword = request.args.get("keyword")
     device_type = request.args.get("device_type")
@@ -894,10 +904,10 @@ async def forecast_consumption(request: Request):
     if forecast_until:
         pass  # 透传给 service
 
-    cid = keyword or customer_id or "all"
     # 数据可见性（服务端强制）：无 customers:view_all 时仅返回当前用户负责的客户
     scope_user_id = await customer_scope_user_id(request)
-    cache_key = f"fc:{year}:{month}:{cid}:{device_type or 'all'}:{apply_to}:{forecast_months or 0}:{forecast_until or ''}:scope:{scope_user_id or 'all'}"
+    # customer_id 与 keyword 分别入 key：避免两者同时请求时互相覆盖导致缓存串用
+    cache_key = f"fc:v2:{year}:{month}:{customer_id or ''}:{keyword or ''}:{device_type or 'all'}:{apply_to}:{forecast_months or 0}:{forecast_until or ''}:scope:{scope_user_id or 'all'}"
     cached = (
         await cache_service.get("analytics_prediction_forecast", cache_key)
         if not force_refresh
@@ -946,9 +956,13 @@ async def forecast_consumption(request: Request):
 @auth_required
 @require_permission("analytics:view")
 async def get_consumption_forecast_trend(request: Request):
-    """获取全年 12 个月预测 vs 实际消费趋势"""
+    """获取全年 12 个月预测 vs 实际消费趋势（month 指定时只返回该月）"""
     force_refresh = request.args.get("force_refresh", "").lower() == "true"
-    year = int(request.args.get("year", datetime.utcnow().year))
+    year = _safe_int_arg(request.args.get("year"), datetime.utcnow().year, 1970, 9999)
+    month = _safe_int_arg(request.args.get("month"), None, 1, 12)
+    customer_id = request.args.get("customer_id")
+    keyword = request.args.get("keyword")
+    device_type = request.args.get("device_type")
     apply_to = request.args.get("apply_to", "all")
     forecast_months = request.args.get("forecast_months")
     forecast_until = request.args.get("forecast_until")
@@ -958,7 +972,7 @@ async def get_consumption_forecast_trend(request: Request):
 
     # 数据可见性（服务端强制）
     scope_user_id = await customer_scope_user_id(request)
-    cache_key = f"fctrend:v2:{year}:{apply_to}:{forecast_months or 0}:{forecast_until or ''}:scope:{scope_user_id or 'all'}"
+    cache_key = f"fctrend:v4:{year}:{month or 0}:{customer_id or ''}:{keyword or ''}:{device_type or 'all'}:{apply_to}:{forecast_months or 0}:{forecast_until or ''}:scope:{scope_user_id or 'all'}"
     cached = (
         await cache_service.get("analytics_prediction_forecast", cache_key)
         if not force_refresh
@@ -976,6 +990,10 @@ async def get_consumption_forecast_trend(request: Request):
         forecast_months=forecast_months,
         forecast_until=forecast_until,
         mine_user_id=scope_user_id,
+        month=month,
+        customer_id=int(customer_id) if customer_id else None,
+        keyword=keyword,
+        device_type=device_type,
     )
 
     result = {"code": 0, "message": "success", "data": trend}

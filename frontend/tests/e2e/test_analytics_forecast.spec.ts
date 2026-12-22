@@ -45,18 +45,19 @@ test.describe('预测回款页面', () => {
     await expect(page.locator('button:has-text("重置")').first()).toBeVisible()
   })
 
-  test('G03: 4 KPI 卡片', async ({ authenticatedPage: page }) => {
+  test('G03: 5 KPI 卡片', async ({ authenticatedPage: page }) => {
     const statCards = page.locator('.stat-card')
-    await expect(statCards).toHaveCount(4)
+    await expect(statCards).toHaveCount(5)
 
     // 验证 KPI 标签（页面已从"预测回款"改为"预测消费"）
-    await expect(statCards.nth(0).locator('.stat-label')).toContainText('预测消费总额')
-    await expect(statCards.nth(1).locator('.stat-label')).toContainText('本月实盘')
-    await expect(statCards.nth(2).locator('.stat-label')).toContainText('覆盖客户')
-    await expect(statCards.nth(3).locator('.stat-label')).toContainText('数据就绪度')
+    await expect(statCards.nth(0).locator('.stat-label')).toContainText('预测消费总额（全年）')
+    await expect(statCards.nth(1).locator('.stat-label')).toContainText('预测消费总额')
+    await expect(statCards.nth(2).locator('.stat-label')).toContainText('本月实盘')
+    await expect(statCards.nth(3).locator('.stat-label')).toContainText('覆盖客户')
+    await expect(statCards.nth(4).locator('.stat-label')).toContainText('数据就绪度')
 
     // 验证 KPI 数值存在
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       const value = statCards.nth(i).locator('.stat-value')
       await expect(value).toBeVisible()
       const text = await value.textContent()
@@ -64,8 +65,8 @@ test.describe('预测回款页面', () => {
     }
 
     // 验证本月实盘有环比信息
-    await expect(statCards.nth(1).locator('.stat-trend')).toBeVisible()
-    await expect(statCards.nth(1).locator('.trend-label')).toContainText('环比')
+    await expect(statCards.nth(2).locator('.stat-trend')).toBeVisible()
+    await expect(statCards.nth(2).locator('.trend-label')).toContainText('环比')
   })
 
   test('G04: 月份切换 → 数据刷新', async ({ authenticatedPage: page }) => {

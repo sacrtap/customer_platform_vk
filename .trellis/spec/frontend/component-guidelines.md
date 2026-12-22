@@ -947,3 +947,23 @@ steps 标题 16px/13px、description `maxWidth 140px/clip` vs `100px/ellipsis`�
    hover 边框 `var(--primary)`（与 arco-theme.css 的 input 规则一致）。
 3. **name-text 的 cursor:pointer**：Arco 内置给链接场景用，手动上传不可点击文件名，
    改 `cursor: default` 避免误导。
+
+### `a-option` 的 value 不能用 `undefined` 表达「不限/全部」
+
+用 `:value="undefined"` 做「全年/全部」选项时，Arco Select 无法把它和「未选择」区分：
+显式点选后会把 **label 字符串** 回填给 v-model（得到 `"全年"` 而非 `undefined`），
+请求随之变成 `?month=全年`，后端 `int("全年")` 直接 500（用户只看到全局错误页）。
+
+```vue
+<!-- Wrong -->
+<a-option :value="undefined">全年</a-option>
+<!-- Correct：哨兵值，提交前归一为「不传」 -->
+<a-option :value="0">全年</a-option>
+```
+
+```ts
+const selectedMonth = ref<number>(0) // 0 = 全年
+filters.month = selectedMonth.value || undefined
+```
+
+验证方式：浏览器实测选中「全年」后请求 URL 不含 `month`；后端非法参数应返回 200/400 而非 500。

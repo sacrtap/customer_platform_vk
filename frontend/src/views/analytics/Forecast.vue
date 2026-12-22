@@ -31,7 +31,8 @@
             style="width: 120px"
             @change="loadData"
           >
-            <a-option :value="undefined">全年</a-option>
+            <!-- Arco Select 的 option value 为 undefined 时无法区分「全年」，会被当作 label 回传 -->
+            <a-option :value="0">全年</a-option>
             <a-option :value="1">1 月</a-option>
             <a-option :value="2">2 月</a-option>
             <a-option :value="3">3 月</a-option>
@@ -117,31 +118,9 @@
 
         <a-divider />
 
-        <div class="config-section">
-          <h4 class="section-title">预测范围</h4>
-          <div class="range-row">
-            <span class="range-label">应用方式</span>
-            <a-radio-group v-model="forecastParams.applyTo" type="button" size="medium">
-              <a-radio value="all">更新历史及后续月份</a-radio>
-              <a-radio value="future_only">仅后续月份</a-radio>
-            </a-radio-group>
-          </div>
-          <div class="range-row">
-            <span class="range-label">预测月数</span>
-            <a-select v-model="forecastParams.forecastMonths" style="width: 140px" size="medium">
-              <a-option :value="3">3 个月</a-option>
-              <a-option :value="6">6 个月</a-option>
-              <a-option :value="12">12 个月</a-option>
-              <a-option :value="24">24 个月</a-option>
-            </a-select>
-          </div>
-        </div>
-
-        <a-divider />
-
         <div class="config-section hint-section">
           <icon-info-circle />
-          <span>修改预测参数后，预测数据将重新计算，耗时取决于客户量级</span>
+          <span>保存单价后将按新单价重新计算预测数据，耗时取决于客户量级</span>
         </div>
       </div>
     </a-modal>
@@ -159,10 +138,13 @@
         <div class="progress-spinner">
           <a-spin :size="48" />
         </div>
-        <p class="progress-text">正在基于新参数重新计算预测值...</p>
+        <p class="progress-text">正在按新单价重新计算预测值...</p>
         <div class="progress-bar">
           <!-- Arco 2.x line progress 的 percent 按 0-1 比例渲染（内部再乘 100） -->
-          <a-progress :percent="progressPercent / 100" :status="progressStatus" :animation="true" />
+          <a-progress :percent="progressPercent / 100" :status="progressStatus" :animation="true">
+            <!-- Arco 默认用 NP.times 直接拼接，插值中间值会出现长小数；固定两位小数 -->
+            <template #text="{ percent }">{{ (percent * 100).toFixed(2) }}%</template>
+          </a-progress>
         </div>
         <p class="progress-hint">
           <template v-if="progressPercent < 30">正在加载单价配置...</template>
@@ -178,6 +160,13 @@
 
     <!-- 统计卡片 -->
     <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">预测消费总额（全年）</div>
+        <div class="stat-value">{{ formatCurrency(summary.year_forecast) }}</div>
+        <div class="stat-trend">
+          <span class="trend-label">{{ filters.year }}年：已发生 + 剩余月份预测</span>
+        </div>
+      </div>
       <div class="stat-card">
         <div class="stat-label">
           预测消费总额（{{ filters.month ? `${filters.year}年${filters.month}月` : '本月' }}）
@@ -350,7 +339,8 @@ const filters = reactive({
 })
 
 const selectedYear = ref<Date | string | { year: () => number }>(new Date())
-const selectedMonth = ref<number | undefined>(undefined)
+// 0 = 全年（Arco Select 的 option value 不能用 undefined，否则回传 label）
+const selectedMonth = ref<number>(0)
 
 const forecastChartRef = ref<HTMLElement>()
 const deviceChartRef = ref<HTMLElement>()
@@ -370,6 +360,7 @@ const pagination = reactive({
 // 统计数据
 const summary = reactive<ForecastSummary>({
   total_forecast: 0,
+  year_forecast: 0,
   actual_this_month: 0,
   month_over_month_change: 0,
   active_customer_count: 0,
@@ -392,11 +383,6 @@ const progressStatus = ref<'normal' | 'success'>('normal')
 const priceConfig = ref<UnitPriceItem[]>([])
 const priceConfigBackup = ref<UnitPriceItem[]>([])
 const defaultPrices: Record<string, number> = { L: 14.5, N: 30, X: 30 }
-
-const forecastParams = reactive({
-  applyTo: 'all' as 'all' | 'future_only',
-  forecastMonths: 12,
-})
 
 // 加载价格配置
 const loadPriceConfig = async () => {
@@ -580,7 +566,7 @@ const methodLabel = (m: string) => {
 // 重置
 const handleReset = () => {
   selectedYear.value = new Date()
-  selectedMonth.value = undefined
+  selectedMonth.value = 0
   filters.keyword = ''
   filters.deviceType = ''
   filters.year = new Date().getFullYear()
@@ -603,7 +589,7 @@ const loadData = async () => {
     } else {
       filters.year = new Date().getFullYear()
     }
-    filters.month = selectedMonth.value
+    filters.month = selectedMonth.value || undefined
 
     await loadForecastData()
     await loadReadiness()
@@ -622,8 +608,6 @@ const loadForecastData = async () => {
     keyword: filters.keyword || undefined,
     device_type: filters.deviceType || undefined,
     force_refresh: true,
-    apply_to: forecastParams.applyTo,
-    forecast_months: forecastParams.forecastMonths,
   })
 
   const responseData = res.data || { forecasts: [], summary: null }
@@ -637,6 +621,7 @@ const loadForecastData = async () => {
   const s = responseData.summary
   if (s) {
     summary.total_forecast = s.total_forecast || 0
+    summary.year_forecast = s.year_forecast || 0
     summary.actual_this_month = s.actual_this_month || 0
     summary.month_over_month_change = s.month_over_month_change || 0
     summary.active_customer_count = s.active_customer_count || 0
@@ -659,16 +644,17 @@ const loadReadiness = async () => {
   }
 }
 
-// 加载趋势数据（全年 12 个月预测 vs 实际）
+// 加载趋势数据：全年显示该年 1-12 月，选中月份只显示该月
 const trendData = ref<ForecastTrendItem[]>([])
 
 const loadTrendData = async () => {
   try {
     const res = await getConsumptionForecastTrend({
       year: filters.year,
+      month: filters.month,
+      keyword: filters.keyword || undefined,
+      device_type: filters.deviceType || undefined,
       force_refresh: true,
-      apply_to: forecastParams.applyTo,
-      forecast_months: forecastParams.forecastMonths,
     })
     trendData.value = res.data || []
   } catch {
@@ -965,7 +951,7 @@ onUnmounted(() => {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 14px;
 }
 
@@ -1255,19 +1241,6 @@ onUnmounted(() => {
 .price-unit {
   font-size: 13px;
   color: var(--muted);
-}
-
-.range-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 0;
-}
-
-.range-label {
-  font-size: 14px;
-  color: var(--ink);
-  min-width: 80px;
 }
 
 .hint-section {
