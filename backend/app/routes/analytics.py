@@ -958,7 +958,7 @@ async def get_consumption_forecast_trend(request: Request):
 
     # 数据可见性（服务端强制）
     scope_user_id = await customer_scope_user_id(request)
-    cache_key = f"fctrend:{year}:{apply_to}:{forecast_months or 0}:{forecast_until or ''}:scope:{scope_user_id or 'all'}"
+    cache_key = f"fctrend:v2:{year}:{apply_to}:{forecast_months or 0}:{forecast_until or ''}:scope:{scope_user_id or 'all'}"
     cached = (
         await cache_service.get("analytics_prediction_forecast", cache_key)
         if not force_refresh

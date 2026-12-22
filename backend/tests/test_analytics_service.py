@@ -2230,9 +2230,17 @@ class TestGetForecastTrend:
     """get_forecast_trend 预测趋势测试"""
 
     @staticmethod
-    def _totals(value: float):
+    def _details(value: float, base_total: float = 1000.0, active_customers: int = 3):
         async def _side(months, mine_user_id=None):
-            return {(y, m): value for (y, m) in months}
+            return {
+                (y, m): {
+                    "forecast": value,
+                    "base_total": base_total,
+                    "season_factor": round(value / base_total, 2) if base_total else None,
+                    "active_customers": active_customers,
+                }
+                for (y, m) in months
+            }
 
         return _side
 
@@ -2240,12 +2248,22 @@ class TestGetForecastTrend:
         """过去月一律实盘（无数据为 0），当月部分实盘，未来月逐月预测"""
         service, mock_db = analytics_service
 
+        def _detail(value: float) -> dict:
+            return {
+                "forecast": value,
+                "base_total": 1000.0,
+                "season_factor": round(value / 1000.0, 2),
+                "active_customers": 3,
+            }
+
         async def _side(months, mine_user_id=None):
-            return {(y, m): (85874.0 if (y, m) == (2026, 8) else 90000.0) for (y, m) in months}
+            return {
+                (y, m): _detail(85874.0 if (y, m) == (2026, 8) else 90000.0) for (y, m) in months
+            }
 
         with (
             freeze_time("2026-08-15 04:00:00"),
-            patch.object(service, "_forecast_month_totals", new=AsyncMock(side_effect=_side)),
+            patch.object(service, "_forecast_month_details", new=AsyncMock(side_effect=_side)),
         ):
             side_effects = []
             for m in range(1, 13):
@@ -2277,6 +2295,18 @@ class TestGetForecastTrend:
         assert sep["is_actual"] is False
         assert sep["forecast"] == 90000.0
 
+        # 月份状态与展示参数：已结束月不展示预测参数
+        assert july["month_status"] == "past"
+        assert july["base_total"] is None
+        assert july["season_factor"] is None
+        assert july["active_customer_count"] is None
+        assert aug["month_status"] == "current"
+        assert aug["base_total"] == 1000.0
+        assert aug["season_factor"] == 85.87
+        assert aug["active_customer_count"] == 3
+        assert sep["month_status"] == "future"
+        assert sep["season_factor"] == 90.0
+
     async def test_get_forecast_trend_cross_year_24_months(self, analytics_service):
         """24 个预测月从当前月起算，序列可跨年"""
         service, mock_db = analytics_service
@@ -2284,7 +2314,7 @@ class TestGetForecastTrend:
         with (
             freeze_time("2026-08-15 04:00:00"),
             patch.object(
-                service, "_forecast_month_totals", new=AsyncMock(side_effect=self._totals(1.0))
+                service, "_forecast_month_details", new=AsyncMock(side_effect=self._details(1.0))
             ),
         ):
             mock_db.execute.side_effect = [
@@ -2303,7 +2333,7 @@ class TestGetForecastTrend:
         with (
             freeze_time("2026-08-15 04:00:00"),
             patch.object(
-                service, "_forecast_month_totals", new=AsyncMock(side_effect=self._totals(1.0))
+                service, "_forecast_month_details", new=AsyncMock(side_effect=self._details(1.0))
             ),
         ):
             mock_db.execute.side_effect = [
@@ -2321,7 +2351,7 @@ class TestGetForecastTrend:
         with (
             freeze_time("2026-08-15 04:00:00"),
             patch.object(
-                service, "_forecast_month_totals", new=AsyncMock(side_effect=self._totals(1.0))
+                service, "_forecast_month_details", new=AsyncMock(side_effect=self._details(1.0))
             ),
         ):
             mock_db.execute.side_effect = [
@@ -2340,8 +2370,8 @@ class TestGetForecastTrend:
             freeze_time("2026-08-15 04:00:00"),
             patch.object(
                 service,
-                "_forecast_month_totals",
-                new=AsyncMock(side_effect=self._totals(100.0)),
+                "_forecast_month_details",
+                new=AsyncMock(side_effect=self._details(100.0)),
             ),
         ):
             side_effects = []
@@ -2362,7 +2392,9 @@ class TestGetForecastTrend:
         """日历月键：2027-12 复用 12 月因子（绝对索引映射会漏掉第 13 个月）"""
         service, mock_db = analytics_service
 
-        models = [{"base_amount": 100.0, "is_active": True, "seasonal": {12: 1.5}}]
+        models = [
+            {"customer_id": 1, "base_amount": 100.0, "is_active": True, "seasonal": {12: 1.5}}
+        ]
         with (
             freeze_time("2027-01-15 04:00:00"),
             patch.object(service, "_build_forecast_models", new=AsyncMock(return_value=models)),
@@ -2384,7 +2416,7 @@ class TestGetForecastTrend:
         with (
             freeze_time("2026-08-15 04:00:00"),
             patch.object(
-                service, "_forecast_month_totals", new=AsyncMock(side_effect=self._totals(0.0))
+                service, "_forecast_month_details", new=AsyncMock(side_effect=self._details(0.0))
             ),
         ):
             side_effects = [make_mock_execute_result([], scalar_value=0) for _ in range(12)]
