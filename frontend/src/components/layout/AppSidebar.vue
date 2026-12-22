@@ -86,78 +86,58 @@
 
         <div
           v-if="can('billing:view') || can('vr_settlement:view')"
-          class="nav-parent"
-          :class="{ active: isParentMenuActive('billing') }"
-          :aria-expanded="expandedSubmenu === 'billing'"
-          @click="toggleSubmenu('billing')"
+          class="nav-item-wrap"
+          @mouseenter="handleSubmenuHover('billing')"
+          @mouseleave="handleSubmenuHover(null)"
         >
-          <div class="nav-main">
-            <span class="nav-icon"
-              ><svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path
-                  d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                /></svg
-            ></span>
-            <span class="nav-text">结算管理</span>
+          <div
+            class="nav-parent"
+            :class="{ active: isParentMenuActive('billing') }"
+            :aria-expanded="expandedSubmenu === 'billing'"
+            @click="toggleSubmenu('billing')"
+          >
+            <div class="nav-main">
+              <span class="nav-icon"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                  /></svg
+              ></span>
+              <span class="nav-text">结算管理</span>
+            </div>
+            <span class="chev">▼</span>
           </div>
-          <span class="chev">▼</span>
-        </div>
-        <div v-show="expandedSubmenu === 'billing' && !sidebarCollapsed" class="subnav">
-          <button
-            v-if="can('billing:view')"
-            class="nav-btn sub"
-            :class="{ active: $route.name === 'Balance' }"
-            @click="goTo('/billing/balances')"
-          >
-            余额管理
-          </button>
-          <button
-            v-if="can('billing:view')"
-            class="nav-btn sub"
-            :class="{ active: $route.name === 'PricingRules' }"
-            @click="goTo('/billing/pricing-rules')"
-          >
-            计费规则
-          </button>
-          <button
-            v-if="can('billing:view')"
-            class="nav-btn sub"
-            :class="{ active: $route.name === 'PackagePlans' }"
-            @click="goTo('/billing/package-plans')"
-          >
-            包年套餐
-          </button>
-          <button
-            v-if="can('billing:view')"
-            class="nav-btn sub"
-            :class="{ active: $route.name === 'Invoices' }"
-            @click="goTo('/billing/invoices')"
-          >
-            结算单管理
-          </button>
-          <button
-            v-if="can('vr_settlement:view')"
-            class="nav-btn sub"
-            :class="{ active: $route.name === 'VrSettlements' }"
-            @click="goTo('/billing/vr-settlements')"
-          >
-            VR编辑费用结算
-          </button>
-          <button
-            v-if="can('billing:detail_status_view')"
-            class="nav-btn sub"
-            :class="{ active: $route.name === 'InvoiceLogs' }"
-            @click="goTo('/system/invoice-logs')"
-          >
-            结算单日志
-          </button>
+          <div v-show="expandedSubmenu === 'billing' && !sidebarCollapsed" class="subnav">
+            <button
+              v-for="item in billingItems"
+              :key="item.to"
+              class="nav-btn sub"
+              :class="{ active: $route.name === item.routeName }"
+              @click="goTo(item.to)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+          <!-- 折叠态悬浮子菜单：依赖 .side.collapsed .nav 放开 overflow，见样式注释 -->
+          <div v-if="sidebarCollapsed && hoveredSubmenu === 'billing'" class="flyout">
+            <div class="flyout-title">结算管理</div>
+            <button
+              v-for="item in billingItems"
+              :key="item.to"
+              class="nav-btn sub"
+              :class="{ active: $route.name === item.routeName }"
+              @click="goTo(item.to)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
         </div>
 
         <button
@@ -189,70 +169,58 @@
         <div class="nav-title">运营分析</div>
         <div
           v-if="can('analytics:view')"
-          class="nav-parent"
-          :class="{ active: isParentMenuActive('analytics') }"
-          :aria-expanded="expandedSubmenu === 'analytics'"
-          @click="toggleSubmenu('analytics')"
+          class="nav-item-wrap"
+          @mouseenter="handleSubmenuHover('analytics')"
+          @mouseleave="handleSubmenuHover(null)"
         >
-          <div class="nav-main">
-            <span class="nav-icon"
-              ><svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path
-                  d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                /></svg
-            ></span>
-            <span class="nav-text">客户分析</span>
+          <div
+            class="nav-parent"
+            :class="{ active: isParentMenuActive('analytics') }"
+            :aria-expanded="expandedSubmenu === 'analytics'"
+            @click="toggleSubmenu('analytics')"
+          >
+            <div class="nav-main">
+              <span class="nav-icon"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+                  /></svg
+              ></span>
+              <span class="nav-text">客户分析</span>
+            </div>
+            <span class="chev">▼</span>
           </div>
-          <span class="chev">▼</span>
-        </div>
-        <div v-show="expandedSubmenu === 'analytics' && !sidebarCollapsed" class="subnav">
-          <button
-            v-if="can('analytics:view')"
-            class="nav-btn sub"
-            :class="{ active: $route.path === '/analytics/consumption' }"
-            @click="goTo('/analytics/consumption')"
-          >
-            消耗分析
-          </button>
-          <button
-            v-if="can('analytics:view')"
-            class="nav-btn sub"
-            :class="{ active: $route.path === '/analytics/payment' }"
-            @click="goTo('/analytics/payment')"
-          >
-            回款分析
-          </button>
-          <button
-            v-if="can('analytics:view')"
-            class="nav-btn sub"
-            :class="{ active: $route.path === '/analytics/health' }"
-            @click="goTo('/analytics/health')"
-          >
-            健康度分析
-          </button>
-          <button
-            v-if="can('analytics:view')"
-            class="nav-btn sub"
-            :class="{ active: $route.path === '/analytics/profile' }"
-            @click="goTo('/analytics/profile')"
-          >
-            画像分析
-          </button>
-          <button
-            v-if="can('analytics:view')"
-            class="nav-btn sub"
-            :class="{ active: $route.path === '/analytics/forecast' }"
-            @click="goTo('/analytics/forecast')"
-          >
-            预测消费
-          </button>
+          <div v-show="expandedSubmenu === 'analytics' && !sidebarCollapsed" class="subnav">
+            <button
+              v-for="item in analyticsItems"
+              :key="item.to"
+              class="nav-btn sub"
+              :class="{ active: $route.path === item.to }"
+              @click="goTo(item.to)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+          <!-- 折叠态悬浮子菜单：依赖 .side.collapsed .nav 放开 overflow，见样式注释 -->
+          <div v-if="sidebarCollapsed && hoveredSubmenu === 'analytics'" class="flyout">
+            <div class="flyout-title">客户分析</div>
+            <button
+              v-for="item in analyticsItems"
+              :key="item.to"
+              class="nav-btn sub"
+              :class="{ active: $route.path === item.to }"
+              @click="goTo(item.to)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -321,6 +289,7 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAppLayout } from '@/composables/useAppLayout'
 import { SYSTEM_MENU_GROUPS, type SystemMenuGroup } from '@/constants/systemMenu'
@@ -343,6 +312,61 @@ const {
 } = useAppLayout()
 
 const visibleItems = (group: SystemMenuGroup) => group.items.filter((item) => can(item.permission))
+
+/**
+ * 结算管理 / 客户分析子菜单：展开态与折叠态浮层共用同一份数据，
+ * 避免两处渲染逻辑漂移（历史上折叠态只给系统管理做了浮层）。
+ */
+const billingItems = computed(() =>
+  [
+    {
+      label: '余额管理',
+      to: '/billing/balances',
+      permission: 'billing:view',
+      routeName: 'Balance',
+    },
+    {
+      label: '计费规则',
+      to: '/billing/pricing-rules',
+      permission: 'billing:view',
+      routeName: 'PricingRules',
+    },
+    {
+      label: '包年套餐',
+      to: '/billing/package-plans',
+      permission: 'billing:view',
+      routeName: 'PackagePlans',
+    },
+    {
+      label: '结算单管理',
+      to: '/billing/invoices',
+      permission: 'billing:view',
+      routeName: 'Invoices',
+    },
+    {
+      label: 'VR编辑费用结算',
+      to: '/billing/vr-settlements',
+      permission: 'vr_settlement:view',
+      routeName: 'VrSettlements',
+    },
+    {
+      label: '结算单日志',
+      to: '/system/invoice-logs',
+      permission: 'billing:detail_status_view',
+      routeName: 'InvoiceLogs',
+    },
+  ].filter((item) => can(item.permission))
+)
+
+const analyticsItems = computed(() =>
+  [
+    { label: '消耗分析', to: '/analytics/consumption', permission: 'analytics:view' },
+    { label: '回款分析', to: '/analytics/payment', permission: 'analytics:view' },
+    { label: '健康度分析', to: '/analytics/health', permission: 'analytics:view' },
+    { label: '画像分析', to: '/analytics/profile', permission: 'analytics:view' },
+    { label: '预测消费', to: '/analytics/forecast', permission: 'analytics:view' },
+  ].filter((item) => can(item.permission))
+)
 
 const goTo = (path: string) => {
   router.push(path)
