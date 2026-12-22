@@ -72,7 +72,7 @@
         :loading="loading"
         :pagination="paginationConfig"
         :row-key="'id'"
-        :scroll="{ x: 2036 }"
+        :scroll="{ x: 'max-content' }"
         :storage-key="STORAGE_KEY"
         @page-change="onPageChange"
         @page-size-change="onPageSizeChange"
@@ -557,7 +557,8 @@ const tableColumns = computed<DataTableColumn[]>(() => [
     ellipsis: col.ellipsis,
     tooltip: col.tooltip,
   })),
-  { key: 'action', title: '操作', slotName: 'action', fixed: 'right' as const, width: 140 },
+  // 操作列不设 width：按内容自适应（导入充值/撤销导入/余额记录），避免固定宽度折行
+  { key: 'action', title: '操作', slotName: 'action', fixed: 'right' as const },
 ])
 
 const formatAmount = (value: string | null | undefined): string => {

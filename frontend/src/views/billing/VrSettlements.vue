@@ -44,7 +44,7 @@
         :pagination="paginationConfig"
         :row-key="'id'"
         :row-class="'row-clickable'"
-        :scroll="{ x: 1706 }"
+        :scroll="{ x: 'max-content' }"
         :storage-key="STORAGE_KEY"
         @page-change="onPageChange"
         @page-size-change="onPageSizeChange"
@@ -519,8 +519,9 @@ const tableColumns = computed<DataTableColumn[]>(() => [
       ? { sortDirections: ['ascend', 'descend'] as ('ascend' | 'descend')[] }
       : undefined,
   })),
-  // 操作列宽按最宽按钮组合预留：客服主管审批 + 回退 + 取消（实测按钮总宽 186px + 单元格内边距）
-  { key: 'action', title: '操作', slotName: 'action', fixed: 'right' as const, width: 220 },
+  // 操作列不设 width：按钮组合随状态变化（最宽为「客服主管审批/审批通过 + 回退或驳回 + 取消」），
+  // 由内容自适应（配合 scroll.x='max-content'），避免按钮折行
+  { key: 'action', title: '操作', slotName: 'action', fixed: 'right' as const },
 ])
 
 // --- 分页配置：透传给 a-table 内置分页 ---
