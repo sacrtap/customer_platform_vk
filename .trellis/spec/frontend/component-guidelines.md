@@ -967,3 +967,25 @@ filters.month = selectedMonth.value || undefined
 ```
 
 验证方式：浏览器实测选中「全年」后请求 URL 不含 `month`；后端非法参数应返回 200/400 而非 500。
+
+---
+
+## 菜单与权限分组契约
+
+侧边栏菜单、全局搜索（`navSections`）、角色权限弹窗分组共用一份事实源 `src/constants/systemMenu.ts`（`SYSTEM_MENU_GROUPS`）。新增/调整系统管理入口时只改这份常量，三处自动跟随；不要在 `AppSidebar.vue` 模板里再写一份硬编码（历史漂移就是这么产生的：搜索里缺「余额白名单」、`套餐方案` 与侧边栏 `包年套餐` 不同名）。
+
+**权限的归属键是权限码命名空间前缀。** 后端 `permissions.module` 必须等于 `code.split(':')[0]`（唯一刻意例外：`sync_tasks:manage` 归 `system`，它是「数据与运维」系统页的运维操作），由 `backend/tests/unit/test_permission_drift.py::test_seed_permission_module_matches_code_prefix` 静态守护。历史缺陷是 `industry_types:manage` / `cooperation_statuses:manage` / `erp_systems:manage` / `balance_whitelist:manage` / `api_keys:manage` 的 module 被写成 `system`，使同一业务的 manage 与 import/export 码分裂成两张权限卡；数据层已由 alembic `c8d9e0f1a2b3` 归位（生产 `make db-migrate` 只跑 alembic 不跑 seed，故必须有迁移而非依赖 seed 同步）。前端 `SYSTEM_SUB_PREFIXES` 仍按 code 前缀判定，因为一张菜单卡要聚合多个业务 module（业务配置 = tags + industry_types + cooperation_statuses + erp_systems），同时对新码 module 未及时归位保持容错；新增系统域权限码时确认前缀能命中，否则会平铺进「数据与运维」。
+
+**折叠态子菜单与展开态必须共用同一数据源。** 侧边栏的 6 个可折叠父级（结算管理、客户分析、系统管理 4 组）全部来自 `src/constants/navigation.ts` 的 `NAV_SECTIONS`（`kind: 'group'`），由 `AppSidebar.vue` 中唯一一处 `v-for` 模板同时渲染 `.subnav`（展开态）与 `.flyout`（折叠态），两者 `v-for` 同一份 `entry.children`。渲染点只有一处，「只做一半」在结构上已不可能。
+
+历史缺陷：系统管理做过 flyout，结算管理与客户分析没做，折叠后 hover 完全没反应——根因是三套独立的子菜单实现。现在 `billingItems` / `analyticsItems` / `visibleItems` 均已删除，菜单数据只改 `NAV_SECTIONS`（系统管理 4 组仍委托 `SYSTEM_MENU_GROUPS`）。
+
+`.side.collapsed .subnav` 是 `display: none !important`、`.nav-text` 隐藏、`toggleSubmenu` 直接 return，所以折叠态唯一入口就是 `.flyout`；任何新增的可折叠父级只要写进 `NAV_SECTIONS` 就自动获得两个入口。
+
+`.nav-item-wrap` 是承载 `mouseenter/mouseleave` 的包裹层，必须同时包住 `.nav-parent` 与 `.flyout`；绑在 `.nav-parent` 上会让鼠标移入浮层时触发 `mouseleave`，浮层随即消失、按钮点不到。
+
+样式前提：`.nav` 的 `overflow-y: auto` 会让 `overflow-x` 计算为 auto 并裁剪绝对定位浮层，折叠态必须放开为 `visible`（见 `AppSidebar.vue` 的 `shortcut:` 注释）。
+
+验证动作：`AppSidebar.test.ts` 对所有父级断言「折叠态逐组 hover 出浮层、条目与 subnav 完全一致、移开消失」；手动改侧边栏后仍建议折叠后逐个父级 hover 一遍。
+
+**菜单改动的落点**：普通入口或可折叠父级加在 `NAV_SECTIONS`（`src/constants/navigation.ts`）；系统管理的 4 个分组仍写 `SYSTEM_MENU_GROUPS`（`NAV_SECTIONS` 引用它）。父级高亮与路由自动展开由 `useAppLayout.ts` 的 `submenuForPath` 从 `NAV_SECTIONS` 自动派生，不需要再改第二处——`/system/invoice-logs` 这类「路由不归属所在菜单组」的特例也由子项声明位置决定（它声明在 billing.children，故高亮结算管理）。权限弹窗的卡片归属另在 `permissionGroups.ts`。
