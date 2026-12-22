@@ -127,18 +127,17 @@ const moduleEntries = computed<ModuleEntry[]>(() => {
   const entries: ModuleEntry[] = []
   for (const section of navSections.value) {
     for (const item of section.items) {
-      if (item.to) {
+      if (item.kind === 'link') {
         entries.push({ key: item.key, label: item.label, to: item.to })
+        continue
       }
-      for (const child of item.children ?? []) {
-        if (child.to) {
-          entries.push({
-            key: child.key,
-            label: child.label,
-            parentLabel: item.label,
-            to: child.to,
-          })
-        }
+      for (const child of item.children) {
+        entries.push({
+          key: child.key,
+          label: child.label,
+          parentLabel: item.label,
+          to: child.to,
+        })
       }
     }
   }

@@ -976,16 +976,16 @@ filters.month = selectedMonth.value || undefined
 
 **权限的归属键是权限码命名空间前缀。** 后端 `permissions.module` 必须等于 `code.split(':')[0]`（唯一刻意例外：`sync_tasks:manage` 归 `system`，它是「数据与运维」系统页的运维操作），由 `backend/tests/unit/test_permission_drift.py::test_seed_permission_module_matches_code_prefix` 静态守护。历史缺陷是 `industry_types:manage` / `cooperation_statuses:manage` / `erp_systems:manage` / `balance_whitelist:manage` / `api_keys:manage` 的 module 被写成 `system`，使同一业务的 manage 与 import/export 码分裂成两张权限卡；数据层已由 alembic `c8d9e0f1a2b3` 归位（生产 `make db-migrate` 只跑 alembic 不跑 seed，故必须有迁移而非依赖 seed 同步）。前端 `SYSTEM_SUB_PREFIXES` 仍按 code 前缀判定，因为一张菜单卡要聚合多个业务 module（业务配置 = tags + industry_types + cooperation_statuses + erp_systems），同时对新码 module 未及时归位保持容错；新增系统域权限码时确认前缀能命中，否则会平铺进「数据与运维」。
 
-**折叠态子菜单必须与展开态共用同一数据源。** 侧边栏有 6 个可折叠父级：结算管理、客户分析，以及系统管理的 4 个分组。每个父级都必须同时提供 `.subnav`（展开态）与 `.flyout`（折叠态），且两者 `v-for` 同一份数组——结算管理/客户分析用 `AppSidebar.vue` 的 `billingItems`/`analyticsItems`，系统管理 4 组用 `SYSTEM_MENU_GROUPS` + `visibleItems(group)`。
+**折叠态子菜单与展开态必须共用同一数据源。** 侧边栏的 6 个可折叠父级（结算管理、客户分析、系统管理 4 组）全部来自 `src/constants/navigation.ts` 的 `NAV_SECTIONS`（`kind: 'group'`），由 `AppSidebar.vue` 中唯一一处 `v-for` 模板同时渲染 `.subnav`（展开态）与 `.flyout`（折叠态），两者 `v-for` 同一份 `entry.children`。渲染点只有一处，「只做一半」在结构上已不可能。
 
-只写 `.subnav` 就是折叠态死路：`.side.collapsed .subnav` 是 `display: none !important`，`.side.collapsed .nav-text` 也隐藏，用户只剩一个无语义图标，而 `toggleSubmenu` 在折叠态直接 return。历史缺陷正是这种不对称：系统管理做了 flyout，结算管理与客户分析没做，折叠后 hover 完全没反应。
+历史缺陷：系统管理做过 flyout，结算管理与客户分析没做，折叠后 hover 完全没反应——根因是三套独立的子菜单实现。现在 `billingItems` / `analyticsItems` / `visibleItems` 均已删除，菜单数据只改 `NAV_SECTIONS`（系统管理 4 组仍委托 `SYSTEM_MENU_GROUPS`）。
+
+`.side.collapsed .subnav` 是 `display: none !important`、`.nav-text` 隐藏、`toggleSubmenu` 直接 return，所以折叠态唯一入口就是 `.flyout`；任何新增的可折叠父级只要写进 `NAV_SECTIONS` 就自动获得两个入口。
 
 `.nav-item-wrap` 是承载 `mouseenter/mouseleave` 的包裹层，必须同时包住 `.nav-parent` 与 `.flyout`；绑在 `.nav-parent` 上会让鼠标移入浮层时触发 `mouseleave`，浮层随即消失、按钮点不到。
 
 样式前提：`.nav` 的 `overflow-y: auto` 会让 `overflow-x` 计算为 auto 并裁剪绝对定位浮层，折叠态必须放开为 `visible`（见 `AppSidebar.vue` 的 `shortcut:` 注释）。
 
-验证动作（改动侧边栏后必做）：折叠侧边栏，对每个父级图标各 hover 一次，确认浮层出现、条目齐全、点击能跳转、移开消失。
+验证动作：`AppSidebar.test.ts` 对所有父级断言「折叠态逐组 hover 出浮层、条目与 subnav 完全一致、移开消失」；手动改侧边栏后仍建议折叠后逐个父级 hover 一遍。
 
-**下一轮方向**：结算/客户分析各自数组 + 系统管理常量，仍是三套子菜单实现。彻底方案是把 6 个父级统一进一份导航结构、由单一模板渲染；在完成前，新增父级必须照上面清单两处都写。
-
-**新增可折叠分组的三个联动点**：`SYSTEM_MENU_GROUPS` 常量、`useAppLayout.ts` 的 `submenuForPath`（高亮与自动展开共用）、`permissionGroups.ts` 的卡片归属。漏掉第二点表现为「进了页面父级不亮、组不自动展开」。
+**菜单改动的落点**：普通入口或可折叠父级加在 `NAV_SECTIONS`（`src/constants/navigation.ts`）；系统管理的 4 个分组仍写 `SYSTEM_MENU_GROUPS`（`NAV_SECTIONS` 引用它）。父级高亮与路由自动展开由 `useAppLayout.ts` 的 `submenuForPath` 从 `NAV_SECTIONS` 自动派生，不需要再改第二处——`/system/invoice-logs` 这类「路由不归属所在菜单组」的特例也由子项声明位置决定（它声明在 billing.children，故高亮结算管理）。权限弹窗的卡片归属另在 `permissionGroups.ts`。

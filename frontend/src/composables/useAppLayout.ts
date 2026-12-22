@@ -2,7 +2,9 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { useUserStore } from '@/stores/user'
-import { SYSTEM_MENU_GROUPS } from '@/constants/systemMenu'
+import { NAV_SECTIONS, matchesMenuItem, visibleNavSections } from '@/constants/navigation'
+
+export type { NavChild, NavEntry, NavGroup, NavLink, NavSection } from '@/constants/navigation'
 
 // ─── Module-level singleton state ────────────────────────────────
 const sidebarCollapsed = ref(false)
@@ -11,148 +13,15 @@ const hoveredSubmenu = ref<string | null>(null)
 const mobileMenuOpen = ref(false)
 let initialized = false
 
-export interface NavItem {
-  key: string
-  label: string
-  icon?: string
-  to?: string
-  children?: NavItem[]
-  badge?: number
-  permission?: string
-}
-
-export interface NavSection {
-  key: string
-  title: string
-  items: NavItem[]
-}
-
 export function useAppLayout() {
   const router = useRouter()
   const route = useRoute()
   const userStore = useUserStore()
 
-  // ─── 导航菜单数据（按分组） ─────────────────────────────────────
-  const navSections = computed<NavSection[]>(() => {
-    const sections: NavSection[] = [
-      {
-        key: 'core',
-        title: '核心功能',
-        items: [
-          { key: 'dashboard', label: '运营工作台', to: '/' },
-          { key: 'customers', label: '客户管理', to: '/customers', permission: 'customers:view' },
-          {
-            key: 'billing',
-            label: '结算管理',
-            children: [
-              {
-                key: 'balance',
-                label: '余额管理',
-                to: '/billing/balances',
-                permission: 'billing:view',
-              },
-              {
-                key: 'pricing-rules',
-                label: '计费规则',
-                to: '/billing/pricing-rules',
-                permission: 'billing:view',
-              },
-              {
-                key: 'invoices',
-                label: '结算单管理',
-                to: '/billing/invoices',
-                permission: 'billing:view',
-              },
-              {
-                key: 'vr-settlements',
-                label: 'VR编辑费用结算',
-                to: '/billing/vr-settlements',
-                permission: 'vr_settlement:view',
-              },
-              {
-                key: 'package-plans',
-                label: '包年套餐',
-                to: '/billing/package-plans',
-                permission: 'billing:view',
-              },
-              {
-                key: 'invoice-logs',
-                label: '结算单日志',
-                to: '/system/invoice-logs',
-                permission: 'billing:detail_status_view',
-              },
-            ],
-          },
-        ],
-      },
-      {
-        key: 'analytics',
-        title: '分析',
-        items: [
-          {
-            key: 'analytics',
-            label: '客户分析',
-            children: [
-              {
-                key: 'consumption',
-                label: '消耗分析',
-                to: '/analytics/consumption',
-                permission: 'analytics:view',
-              },
-              {
-                key: 'payment',
-                label: '回款分析',
-                to: '/analytics/payment',
-                permission: 'analytics:view',
-              },
-              {
-                key: 'health',
-                label: '健康度分析',
-                to: '/analytics/health',
-                permission: 'analytics:view',
-              },
-              {
-                key: 'profile',
-                label: '画像分析',
-                to: '/analytics/profile',
-                permission: 'analytics:view',
-              },
-              {
-                key: 'forecast',
-                label: '预测消费',
-                to: '/analytics/forecast',
-                permission: 'analytics:view',
-              },
-            ],
-          },
-        ],
-      },
-      {
-        key: 'system',
-        title: '系统管理',
-        items: SYSTEM_MENU_GROUPS.map((group) => ({
-          key: group.key,
-          label: group.label,
-          children: group.items.map((item) => ({
-            key: item.key,
-            label: item.label,
-            to: item.to,
-            permission: item.permission,
-          })),
-        })),
-      },
-    ]
-
-    const filterItems = (items: NavItem[]): NavItem[] =>
-      items
-        .filter((item) => !item.permission || userStore.hasPermission(item.permission))
-        .map((item) => (item.children ? { ...item, children: filterItems(item.children) } : item))
-        .filter((item) => !item.children || item.children.length > 0)
-
-    return sections
-      .map((s) => ({ ...s, items: filterItems(s.items) }))
-      .filter((s) => s.items.length > 0)
-  })
+  // ─── 导航菜单数据（按分组，已按权限过滤；与全局搜索共用同一结构） ───
+  const navSections = computed(() =>
+    visibleNavSections((permission) => userStore.hasPermission(permission))
+  )
 
   // ─── 当前页面标题（保留原 route.name 映射） ─────────────────────
   const pageTitle = computed(() => {
@@ -201,23 +70,24 @@ export function useAppLayout() {
   const handleSubmenuHover = (menu: string | null) => {
     if (sidebarCollapsed.value) hoveredSubmenu.value = menu
   }
-  const matchesMenuItem = (path: string, to: string): boolean =>
-    path === to || path.startsWith(`${to}/`)
 
-  /** 路径命中的系统菜单分组 key，用于父级高亮与自动展开 */
-  const systemGroupOfPath = (path: string): string | null =>
-    SYSTEM_MENU_GROUPS.find((group) => group.items.some((item) => matchesMenuItem(path, item.to)))
-      ?.key ?? null
-
-  /** 结算单日志页面挂在 /system 路由下，但菜单归属结算管理 */
-  const isBillingPath = (path: string): boolean =>
-    path.startsWith('/billing') || path === '/system/invoice-logs'
-
-  /** 路径对应的可折叠父级 key，供高亮与自动展开共用 */
+  /**
+   * 路径对应的可折叠父级 key，供高亮与自动展开共用。
+   * 按 NAV_SECTIONS 声明顺序匹配：结算单日志挂在 /system 路由下，
+   * 但它在 billing 的 children 中、且 billing 声明在系统管理之前，故先命中 billing。
+   */
   const submenuForPath = (path: string): string | null => {
-    if (isBillingPath(path)) return 'billing'
-    if (path.startsWith('/analytics')) return 'analytics'
-    return systemGroupOfPath(path)
+    for (const section of NAV_SECTIONS) {
+      for (const entry of section.items) {
+        if (
+          entry.kind === 'group' &&
+          entry.children.some((child) => matchesMenuItem(path, child.to))
+        ) {
+          return entry.key
+        }
+      }
+    }
+    return null
   }
 
   const isSubmenuActive = (submenu: string): boolean => submenuForPath(route.path) === submenu

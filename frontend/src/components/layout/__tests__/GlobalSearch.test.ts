@@ -11,9 +11,16 @@ const { pushMock, searchCustomersMock, canMock, navSectionsMock } = vi.hoisted((
       key: 'core',
       title: '核心功能',
       items: [
-        { key: 'dashboard', label: '仪表盘', to: '/' },
-        { key: 'customers', label: '客户管理', to: '/customers', permission: 'customers:view' },
+        { kind: 'link', key: 'dashboard', label: '仪表盘', to: '/' },
         {
+          kind: 'link',
+          key: 'customers',
+          label: '客户管理',
+          to: '/customers',
+          permission: 'customers:view',
+        },
+        {
+          kind: 'group',
           key: 'billing',
           label: '结算管理',
           children: [

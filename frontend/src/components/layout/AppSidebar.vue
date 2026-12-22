@@ -32,214 +32,41 @@
 
     <!-- 导航区 -->
     <nav class="nav" aria-label="主导航">
-      <!-- 总览组 -->
-      <div class="nav-group">
-        <div class="nav-title">总览</div>
-        <button
-          class="nav-btn"
-          :class="{ active: $route.path === '/' }"
-          :aria-current="$route.path === '/' ? 'page' : undefined"
-          @click="goTo('/')"
-        >
-          <span class="nav-icon"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path
-                d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"
-              /></svg
-          ></span>
-          <span class="nav-text">运营工作台</span>
-        </button>
-      </div>
-
-      <!-- 核心功能组 -->
-      <div class="nav-group">
-        <div class="nav-title">核心功能</div>
-        <button
-          v-if="can('customers:view')"
-          class="nav-btn"
-          :class="{ active: $route.path.startsWith('/customers') }"
-          :aria-current="$route.path.startsWith('/customers') ? 'page' : undefined"
-          @click="goTo('/customers')"
-        >
-          <span class="nav-icon"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path
-                d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"
-              /></svg
-          ></span>
-          <span class="nav-text">客户管理</span>
-        </button>
-
-        <div
-          v-if="can('billing:view') || can('vr_settlement:view')"
-          class="nav-item-wrap"
-          @mouseenter="handleSubmenuHover('billing')"
-          @mouseleave="handleSubmenuHover(null)"
-        >
-          <div
-            class="nav-parent"
-            :class="{ active: isParentMenuActive('billing') }"
-            :aria-expanded="expandedSubmenu === 'billing'"
-            @click="toggleSubmenu('billing')"
+      <div v-for="section in navSections" :key="section.key" class="nav-group">
+        <div class="nav-title">{{ section.title }}</div>
+        <template v-for="entry in section.items" :key="entry.key">
+          <button
+            v-if="entry.kind === 'link'"
+            class="nav-btn"
+            :class="{ active: matchesMenuItem($route.path, entry.to) }"
+            :aria-current="matchesMenuItem($route.path, entry.to) ? 'page' : undefined"
+            @click="goTo(entry.to)"
           >
-            <div class="nav-main">
-              <span class="nav-icon"
-                ><svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path
-                    d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                  /></svg
-              ></span>
-              <span class="nav-text">结算管理</span>
-            </div>
-            <span class="chev">▼</span>
-          </div>
-          <div v-show="expandedSubmenu === 'billing' && !sidebarCollapsed" class="subnav">
-            <button
-              v-for="item in billingItems"
-              :key="item.to"
-              class="nav-btn sub"
-              :class="{ active: $route.name === item.routeName }"
-              @click="goTo(item.to)"
-            >
-              {{ item.label }}
-            </button>
-          </div>
-          <!-- 折叠态悬浮子菜单：依赖 .side.collapsed .nav 放开 overflow，见样式注释 -->
-          <div v-if="sidebarCollapsed && hoveredSubmenu === 'billing'" class="flyout">
-            <div class="flyout-title">结算管理</div>
-            <button
-              v-for="item in billingItems"
-              :key="item.to"
-              class="nav-btn sub"
-              :class="{ active: $route.name === item.routeName }"
-              @click="goTo(item.to)"
-            >
-              {{ item.label }}
-            </button>
-          </div>
-        </div>
+            <span class="nav-icon"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path v-for="(d, i) in entry.icon" :key="i" :d="d" /></svg
+            ></span>
+            <span class="nav-text">{{ entry.label }}</span>
+          </button>
 
-        <button
-          v-if="can('crm_recharge:view')"
-          class="nav-btn"
-          :class="{ active: $route.path.startsWith('/crm-recharge') }"
-          :aria-current="$route.path.startsWith('/crm-recharge') ? 'page' : undefined"
-          @click="goTo('/crm-recharge')"
-        >
-          <span class="nav-icon"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-              /></svg
-          ></span>
-          <span class="nav-text">CRM充值管理</span>
-        </button>
-      </div>
-
-      <!-- 运营分析组 -->
-      <div class="nav-group">
-        <div class="nav-title">运营分析</div>
-        <div
-          v-if="can('analytics:view')"
-          class="nav-item-wrap"
-          @mouseenter="handleSubmenuHover('analytics')"
-          @mouseleave="handleSubmenuHover(null)"
-        >
           <div
-            class="nav-parent"
-            :class="{ active: isParentMenuActive('analytics') }"
-            :aria-expanded="expandedSubmenu === 'analytics'"
-            @click="toggleSubmenu('analytics')"
+            v-else
+            class="nav-item-wrap"
+            @mouseenter="handleSubmenuHover(entry.key)"
+            @mouseleave="handleSubmenuHover(null)"
           >
-            <div class="nav-main">
-              <span class="nav-icon"
-                ><svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path
-                    d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                  /></svg
-              ></span>
-              <span class="nav-text">客户分析</span>
-            </div>
-            <span class="chev">▼</span>
-          </div>
-          <div v-show="expandedSubmenu === 'analytics' && !sidebarCollapsed" class="subnav">
-            <button
-              v-for="item in analyticsItems"
-              :key="item.to"
-              class="nav-btn sub"
-              :class="{ active: $route.path === item.to }"
-              @click="goTo(item.to)"
-            >
-              {{ item.label }}
-            </button>
-          </div>
-          <!-- 折叠态悬浮子菜单：依赖 .side.collapsed .nav 放开 overflow，见样式注释 -->
-          <div v-if="sidebarCollapsed && hoveredSubmenu === 'analytics'" class="flyout">
-            <div class="flyout-title">客户分析</div>
-            <button
-              v-for="item in analyticsItems"
-              :key="item.to"
-              class="nav-btn sub"
-              :class="{ active: $route.path === item.to }"
-              @click="goTo(item.to)"
-            >
-              {{ item.label }}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 系统管理组 -->
-      <div class="nav-group">
-        <div class="nav-title">系统管理</div>
-        <div
-          v-for="group in SYSTEM_MENU_GROUPS"
-          :key="group.key"
-          class="nav-item-wrap"
-          @mouseenter="handleSubmenuHover(group.key)"
-          @mouseleave="handleSubmenuHover(null)"
-        >
-          <template v-if="visibleItems(group).length > 0">
             <div
               class="nav-parent"
-              :class="{ active: isParentMenuActive(group.key) }"
-              :aria-expanded="expandedSubmenu === group.key"
-              @click="toggleSubmenu(group.key)"
+              :class="{ active: isParentMenuActive(entry.key) }"
+              :aria-expanded="expandedSubmenu === entry.key"
+              @click="toggleSubmenu(entry.key)"
             >
               <div class="nav-main">
                 <span class="nav-icon"
@@ -251,122 +78,67 @@
                     stroke-linecap="round"
                     stroke-linejoin="round"
                   >
-                    <path v-for="(d, i) in group.icon" :key="i" :d="d" /></svg
+                    <path v-for="(d, i) in entry.icon" :key="i" :d="d" /></svg
                 ></span>
-                <span class="nav-text">{{ group.label }}</span>
+                <span class="nav-text">{{ entry.label }}</span>
               </div>
               <span class="chev">▼</span>
             </div>
-            <div v-show="expandedSubmenu === group.key && !sidebarCollapsed" class="subnav">
+            <div v-show="expandedSubmenu === entry.key && !sidebarCollapsed" class="subnav">
               <button
-                v-for="item in visibleItems(group)"
-                :key="item.key"
+                v-for="child in entry.children"
+                :key="child.key"
                 class="nav-btn sub"
-                :class="{ active: $route.path === item.to }"
-                @click="goTo(item.to)"
+                :class="{ active: isChildActive(child) }"
+                @click="goTo(child.to)"
               >
-                {{ item.label }}
+                {{ child.label }}
               </button>
             </div>
-            <!-- 折叠态悬浮子菜单：依赖 .side.collapsed .nav 放开 overflow，见样式注释 -->
-            <div v-if="sidebarCollapsed && hoveredSubmenu === group.key" class="flyout">
-              <div class="flyout-title">{{ group.label }}</div>
+            <!-- 折叠态悬浮子菜单：与 .subnav 共用 entry.children，依赖 .side.collapsed .nav 放开 overflow -->
+            <div v-if="sidebarCollapsed && hoveredSubmenu === entry.key" class="flyout">
+              <div class="flyout-title">{{ entry.label }}</div>
               <button
-                v-for="item in visibleItems(group)"
-                :key="item.key"
+                v-for="child in entry.children"
+                :key="child.key"
                 class="nav-btn sub"
-                :class="{ active: $route.path === item.to }"
-                @click="goTo(item.to)"
+                :class="{ active: isChildActive(child) }"
+                @click="goTo(child.to)"
               >
-                {{ item.label }}
+                {{ child.label }}
               </button>
             </div>
-          </template>
-        </div>
+          </div>
+        </template>
       </div>
     </nav>
   </aside>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAppLayout } from '@/composables/useAppLayout'
-import { SYSTEM_MENU_GROUPS, type SystemMenuGroup } from '@/constants/systemMenu'
+import { isNavChildActive, matchesMenuItem, type NavChild } from '@/constants/navigation'
 
 const emit = defineEmits<{
   'close-mobile': []
 }>()
 
+const route = useRoute()
 const router = useRouter()
 const {
   sidebarCollapsed,
   mobileMenuOpen,
   expandedSubmenu,
   hoveredSubmenu,
-  can,
+  navSections,
   toggleSidebar,
   toggleSubmenu,
   handleSubmenuHover,
   isParentMenuActive,
 } = useAppLayout()
 
-const visibleItems = (group: SystemMenuGroup) => group.items.filter((item) => can(item.permission))
-
-/**
- * 结算管理 / 客户分析子菜单：展开态与折叠态浮层共用同一份数据，
- * 避免两处渲染逻辑漂移（历史上折叠态只给系统管理做了浮层）。
- */
-const billingItems = computed(() =>
-  [
-    {
-      label: '余额管理',
-      to: '/billing/balances',
-      permission: 'billing:view',
-      routeName: 'Balance',
-    },
-    {
-      label: '计费规则',
-      to: '/billing/pricing-rules',
-      permission: 'billing:view',
-      routeName: 'PricingRules',
-    },
-    {
-      label: '包年套餐',
-      to: '/billing/package-plans',
-      permission: 'billing:view',
-      routeName: 'PackagePlans',
-    },
-    {
-      label: '结算单管理',
-      to: '/billing/invoices',
-      permission: 'billing:view',
-      routeName: 'Invoices',
-    },
-    {
-      label: 'VR编辑费用结算',
-      to: '/billing/vr-settlements',
-      permission: 'vr_settlement:view',
-      routeName: 'VrSettlements',
-    },
-    {
-      label: '结算单日志',
-      to: '/system/invoice-logs',
-      permission: 'billing:detail_status_view',
-      routeName: 'InvoiceLogs',
-    },
-  ].filter((item) => can(item.permission))
-)
-
-const analyticsItems = computed(() =>
-  [
-    { label: '消耗分析', to: '/analytics/consumption', permission: 'analytics:view' },
-    { label: '回款分析', to: '/analytics/payment', permission: 'analytics:view' },
-    { label: '健康度分析', to: '/analytics/health', permission: 'analytics:view' },
-    { label: '画像分析', to: '/analytics/profile', permission: 'analytics:view' },
-    { label: '预测消费', to: '/analytics/forecast', permission: 'analytics:view' },
-  ].filter((item) => can(item.permission))
-)
+const isChildActive = (child: NavChild) => isNavChildActive(route.path, route.name, child)
 
 const goTo = (path: string) => {
   router.push(path)
