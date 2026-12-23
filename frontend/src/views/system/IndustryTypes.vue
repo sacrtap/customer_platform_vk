@@ -206,7 +206,7 @@ const loadIndustryTypes = async () => {
   loading.value = true
   try {
     const res = await getIndustryTypesList()
-    industryTypes.value = res.data?.data || res.data || []
+    industryTypes.value = res.data
     pagination.total = industryTypes.value.length
   } catch (error) {
     Message.error('加载行业类型失败')

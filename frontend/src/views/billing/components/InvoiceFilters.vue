@@ -83,25 +83,21 @@ const managers = ref<Array<{ id: number; real_name: string | null }>>([])
 onMounted(async () => {
   try {
     const res = await getIndustryTypes()
-    industryTypes.value = (res.data?.data || res.data || []) as IndustryType[]
+    industryTypes.value = res.data
   } catch (error) {
     console.error('加载行业类型失败:', error)
   }
   try {
     const res = await getErpSystemsList()
-    erpSystems.value = (res.data?.data || res.data || []) as ErpSystem[]
+    erpSystems.value = res.data
   } catch (error) {
     console.error('加载 ERP 系统失败:', error)
   }
   try {
     const res = await getManagers()
-    // /users/options 的响应是 { data: { list, total, page, page_size } }，
-    // 列表在 res.data.list（与 industryTypes/erpSystems 的 res.data.data 不同）。
-    // 误用 res.data?.data 会拿到 undefined 再回退到整个分页对象，.map 直接崩。
-    managers.value = (res.data?.list || []) as Array<{
-      id: number
-      real_name: string | null
-    }>
+    // /users/options 返回 { data: { list, total, page, page_size } }，列表在 res.data.list；
+    // 字典接口（industryTypes/erpSystems）的 data 是数组，解包单层即 res.data。
+    managers.value = res.data?.list || []
   } catch (error) {
     console.error('加载经理列表失败:', error)
   }

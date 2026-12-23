@@ -264,7 +264,7 @@ const loadKpiData = async () => {
     }
     if (DEFAULT_INDUSTRY) params.industry = DEFAULT_INDUSTRY
     const res = await getKpiStats(params)
-    const data = res.data?.data || res.data || {}
+    const data = res.data || {}
     kpiData.total = (data.total ?? 0).toLocaleString()
     kpiData.newThisMonth = data.new_this_month ?? 0
     kpiData.keyCustomers = data.key_customers ?? 0

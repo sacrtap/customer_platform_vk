@@ -383,7 +383,7 @@ const loadDictData = async () => {
   if (!props.industryTypes) {
     try {
       const res = await getIndustryTypes()
-      innerIndustryTypes.value = res.data?.data || res.data || []
+      innerIndustryTypes.value = res.data
     } catch {
       // ignore
     }
@@ -393,7 +393,7 @@ const loadDictData = async () => {
     managersLoading.value = true
     try {
       const res = await getManagers()
-      innerManagers.value = res.data?.list || res.data || []
+      innerManagers.value = res.data?.list || []
     } catch {
       // ignore
     } finally {
@@ -404,7 +404,7 @@ const loadDictData = async () => {
   if (!props.cooperationStatuses && innerCooperationStatuses.value.length === 0) {
     try {
       const res = await getCooperationStatusesList()
-      innerCooperationStatuses.value = res.data?.data || res.data || []
+      innerCooperationStatuses.value = res.data
     } catch {
       // ignore
     }
@@ -415,7 +415,7 @@ const loadDictData = async () => {
     erpSystemsLoading.value = true
     try {
       const res = await getErpSystemsList()
-      innerErpSystems.value = res.data?.data || res.data || []
+      innerErpSystems.value = res.data
     } catch {
       // ignore
     } finally {
@@ -431,7 +431,7 @@ const fetchAndInitForm = async () => {
   try {
     await loadDictData()
     const res = await getCustomer(props.customerId)
-    const c = res.data?.data || res.data
+    const c = res.data
     if (!c) return
 
     Object.assign(editForm, {

@@ -151,7 +151,10 @@ Rendering code may format fields, but it must not redefine the payload contract.
 
 **Rule**: 「页面进入即报错 + 接口 200」先数 `.data` 层数；新增消费者时对照同 API 已有调用点，
 不要凭记忆写链式访问。功能被新组件覆盖后，旧页面不删就会留下这类无人守卫的调用点——
-删除或纳入同一数据契约。
+删除或纳入同一数据契约。API 函数的泛型必须按运行时真实结构声明（列表 = `X[]`），
+禁止 `api.get<{ data: X[] }>` 的双层声明；消费者禁止 `res.data?.data || res.data` 双兼容兜底——
+它把契约错误静默成"能跑"，类型收紧后应直接编译失败（2026-12-23 已统一 industryTypes/erpSystems/
+cooperationStatuses/managers 五个 API 与全部消费点）。
 
 ---
 

@@ -352,7 +352,7 @@ const loadErpOptions = async () => {
   erpLoading.value = true
   try {
     const res = await getErpSystemsList()
-    const list: ErpSystem[] = res.data?.data || res.data || []
+    const list: ErpSystem[] = res.data
     erpOptions.value = list.map((e) => ({ label: e.name, value: e.value }))
   } catch (error) {
     Message.error('加载 ERP 系统列表失败')

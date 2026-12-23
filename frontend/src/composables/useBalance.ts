@@ -5,8 +5,8 @@ import type { Balance, BalanceQueryParams } from '@/api/billing'
 import { getIndustryTypes } from '@/api/customers'
 import { getErpSystemsList } from '@/api/erpSystems'
 import { getCooperationStatusesList } from '@/api/cooperationStatuses'
-import { getManagers } from '@/api/users'
-import type { IndustryType, ErpSystem, CooperationStatus, User } from '@/types'
+import { getManagers, type ManagerOption } from '@/api/users'
+import type { IndustryType, ErpSystem, CooperationStatus } from '@/types'
 
 // 默认行业筛选（与客户管理页 useCustomerList 保持一致：默认全部行业，仅限定正式账号）
 export const DEFAULT_INDUSTRY: string[] = []
@@ -100,7 +100,7 @@ export function useBalance() {
   const industryTypes = ref<IndustryType[]>([])
   const erpSystems = ref<ErpSystem[]>([])
   const cooperationStatuses = ref<CooperationStatus[]>([])
-  const managers = ref<User[]>([])
+  const managers = ref<ManagerOption[]>([])
 
   const backendSortOrder = (): 'asc' | 'desc' => {
     if (sortState.sort_order === 'asc') return 'asc'
@@ -288,20 +288,17 @@ export function useBalance() {
 
   const loadErpSystems = async () => {
     const res = await getErpSystemsList()
-    // getErpSystemsList 返回 { data: [...] }，与客户管理页处理方式保持一致
-    erpSystems.value = res.data?.data || res.data || []
+    erpSystems.value = res.data
   }
 
   const loadCooperationStatuses = async () => {
     const res = await getCooperationStatusesList()
-    // getCooperationStatusesList 返回 { data: [...] }，与客户管理页处理方式保持一致
-    cooperationStatuses.value = res.data?.data || res.data || []
+    cooperationStatuses.value = res.data
   }
 
   const loadManagers = async () => {
     const res = await getManagers()
-    // getManagers 返回分页结构 {list, total}，与客户管理页处理方式保持一致
-    managers.value = res.data?.list || res.data || []
+    managers.value = res.data?.list || []
   }
 
   return {

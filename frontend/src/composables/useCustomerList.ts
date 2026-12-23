@@ -7,7 +7,7 @@ import { handleError } from '@/utils/errorHandler'
 import { useExportAction } from '@/composables/useExportAction'
 import { getCustomers, deleteCustomer, exportCustomers, getIndustryTypes } from '@/api/customers'
 import { getTags } from '@/api/tags'
-import { getManagers } from '@/api/users'
+import { getManagers, type ManagerOption } from '@/api/users'
 import { getErpSystemsList } from '@/api/erpSystems'
 import { getCooperationStatusesList } from '@/api/cooperationStatuses'
 import type { IndustryType, ErpSystem, CooperationStatus, Customer } from '@/types'
@@ -51,7 +51,7 @@ export function useCustomerList() {
 
   // ---------- 字典数据 ----------
   const managersLoading = ref(false)
-  const managers = ref<Array<Record<string, unknown>>>([])
+  const managers = ref<ManagerOption[]>([])
   const tagsLoading = ref(false)
   const customerTags = ref<Array<Record<string, unknown>>>([])
   // 行业字典由后端加载，不预置硬编码值（id 与后端自增不一致）
@@ -216,7 +216,7 @@ export function useCustomerList() {
     managersLoading.value = true
     try {
       const res = await getManagers()
-      managers.value = res.data?.list || res.data || []
+      managers.value = res.data?.list || []
       // 写入 store 缓存
       customerStore.cacheManagersData(managers.value as unknown as import('@/types').User[])
     } catch (error: unknown) {
@@ -241,7 +241,7 @@ export function useCustomerList() {
   const loadIndustryTypesData = async () => {
     try {
       const res = await getIndustryTypes()
-      industryTypes.value = res.data?.data || res.data || []
+      industryTypes.value = res.data
     } catch (error) {
       // 移除硬编码兜底后，失败必须提示，否则行业下拉静默为空
       handleError(error, '加载行业类型字典失败')
@@ -251,7 +251,7 @@ export function useCustomerList() {
   const loadErpSystemsData = async () => {
     try {
       const res = await getErpSystemsList()
-      erpSystems.value = res.data?.data || res.data || []
+      erpSystems.value = res.data
     } catch (error) {
       console.error('Failed to load ERP systems:', error)
     }
@@ -260,7 +260,7 @@ export function useCustomerList() {
   const loadCooperationStatusesData = async () => {
     try {
       const res = await getCooperationStatusesList()
-      cooperationStatuses.value = res.data?.data || res.data || []
+      cooperationStatuses.value = res.data
     } catch (error) {
       console.error('Failed to load cooperation statuses:', error)
     }

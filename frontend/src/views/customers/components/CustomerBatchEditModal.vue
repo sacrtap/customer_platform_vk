@@ -327,14 +327,14 @@ const erpSystems = computed(() =>
 onMounted(async () => {
   try {
     const res = await getCooperationStatusesList()
-    cooperationStatuses.value = res.data?.data || res.data || []
+    cooperationStatuses.value = res.data
   } catch {
     // ignore
   }
   if (!props.industryTypes?.length) {
     try {
       const res = await getIndustryTypes()
-      innerIndustryTypes.value = res.data?.data || res.data || []
+      innerIndustryTypes.value = res.data
     } catch {
       // ignore
     }
@@ -342,7 +342,7 @@ onMounted(async () => {
   if (!props.erpSystems?.length) {
     try {
       const res = await getErpSystemsList()
-      innerErpSystems.value = res.data?.data || res.data || []
+      innerErpSystems.value = res.data
     } catch {
       // ignore
     }

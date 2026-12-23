@@ -209,7 +209,7 @@ const loadCooperationStatuses = async () => {
   loading.value = true
   try {
     const res = await getCooperationStatusesList()
-    cooperationStatuses.value = res.data?.data || res.data || []
+    cooperationStatuses.value = res.data
     pagination.total = cooperationStatuses.value.length
   } catch (error) {
     Message.error('加载合作状态失败')

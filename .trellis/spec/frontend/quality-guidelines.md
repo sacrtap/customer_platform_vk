@@ -82,6 +82,27 @@ rows.value = res.data?.list || []   // ✅
 
 排查特征：页面一进入就弹错误、接口 200、控制台 `Cannot read properties of undefined (reading 'xxx')`——先数 `.data` 层数，并对照同一 API 已有调用点。
 
+### API 函数必须声明单层泛型返回类型
+
+[来源: 2026-12-23 — 字典接口（industryTypes/erpSystems/cooperationStatuses/managers）泛型写成 `{ data: X[] }`，导致每个消费者都写 `res.data?.data || res.data` 双兼容兜底]
+
+```typescript
+// ✅ 运行时 res.data 就是后端 data 字段（列表接口）
+export function getErpSystemsList() {
+  return api.get<ErpSystem[]>('/erp-systems')
+}
+
+// ❌ 多声明一层，类型系统反过来为双解包背书
+export function getErpSystemsList() {
+  return api.get<{ data: ErpSystem[] }>('/erp-systems')
+}
+```
+
+- 列表接口泛型是数组元素类型（`IndustryType[]`）；分页接口是 `{ list, total, page?, page_size? }`。
+- 禁止 `res.data?.data || res.data || []` 双结构兜底：它把契约错误变成静默兼容；泛型收紧后这类写法直接编译失败。
+- 消费点直接读 `res.data`（列表）或 `res.data.list`（分页）；下拉 managers 统一 `res.data?.list || []`。
+- 新增 API 函数一律带泛型；未带泛型的函数返回 `any`，是双解包复发的温床。
+
 ---
 
 ## Error Handling
