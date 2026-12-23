@@ -340,10 +340,10 @@ jobs:
           git diff --name-only "${BASE_SHA}...HEAD" | \
             codegraph affected --stdin --quiet 2>/dev/null | \
             grep '^backend/tests/integration/' | \
-            grep -v '/conftest\.py$' > affected_tests.txt || true
-          if [ -s affected_tests.txt ]; then
-            echo "✅ affected 补充 $(wc -l < affected_tests.txt) 个文件:"
-            cat affected_tests.txt
+            grep -v '/conftest\.py$' > "$GITHUB_WORKSPACE/affected_tests.txt" || true
+          if [ -s "$GITHUB_WORKSPACE/affected_tests.txt" ]; then
+            echo "✅ affected 补充 $(wc -l < "$GITHUB_WORKSPACE/affected_tests.txt") 个文件:"
+            cat "$GITHUB_WORKSPACE/affected_tests.txt"
             echo "has_affected=true" >> "$GITHUB_OUTPUT"
           else
             echo "ℹ️ 无 affected 命中，仅跑 smoke 子集"
@@ -370,10 +370,10 @@ jobs:
           # 1) smoke 保底子集（现状，控制 5 分钟内）
           pytest tests/integration/ -m smoke -n 1 --timeout=120 --junitxml=junit.xml
           # 2) affected 补充（依赖图推导的相关文件，失败即阻断 PR）
-          if [ -s affected_tests.txt ]; then
+          if [ -s "$GITHUB_WORKSPACE/affected_tests.txt" ]; then
             # affected 输出为仓库根相对路径（backend/...），cd backend 后需去前缀，
             # 保证 pytest 加载 backend/pytest.ini（markers 等配置）
-            mapfile -t affected_files < <(sed 's|^backend/||' affected_tests.txt)
+            mapfile -t affected_files < <(sed 's|^backend/||' "$GITHUB_WORKSPACE/affected_tests.txt")
             pytest "${affected_files[@]}" -n 1 --timeout=120 --junitxml=junit-affected.xml
           else
             echo "ℹ️ 无 affected 补充测试，跳过"
