@@ -121,13 +121,6 @@ export const NAV_SECTIONS: NavSection[] = [
             permission: 'vr_settlement:view',
             routeName: 'VrSettlements',
           },
-          {
-            key: 'invoice-logs',
-            label: '结算单日志',
-            to: '/system/invoice-logs',
-            permission: 'billing:detail_status_view',
-            routeName: 'InvoiceLogs',
-          },
         ],
       },
       {

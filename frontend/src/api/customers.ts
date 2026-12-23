@@ -1,5 +1,5 @@
 import api from './index'
-import type { ApiResponse, PricePolicy } from '@/types'
+import type { ApiResponse, IndustryType, PricePolicy } from '@/types'
 
 export interface CustomerCreate {
   company_id: number
@@ -185,7 +185,7 @@ export function getKpiStats(params?: {
 
 // 获取行业类型字典
 export function getIndustryTypes() {
-  return api.get('/dicts/industry_types')
+  return api.get<IndustryType[]>('/dicts/industry_types')
 }
 
 // ─── 全局搜索 ───────────────────────────────────────────────────

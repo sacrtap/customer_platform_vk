@@ -117,16 +117,31 @@ export function resetPassword(id: number, newPassword: string) {
   return api.post(`/users/${id}/reset-password`, { new_password: newPassword })
 }
 
+/** /users/options 下拉项（后端返回 {list, total, page, page_size}） */
+export interface ManagerOption {
+  id: number
+  username: string
+  real_name: string | null
+  is_active: boolean
+}
+
+export interface ManagerOptionsResponse {
+  list: ManagerOption[]
+  total: number
+  page: number
+  page_size: number
+}
+
 /**
  * 获取运营经理列表（所有活跃用户）
  * 使用轻量 /users/options 接口，仅需登录即可访问，
  * 避免非 admin 角色因缺 users:view 权限而拿不到经理列表（显示 #id 的问题）。
- * @returns API 响应
+ * @returns 分页结构响应（列表在 res.data.list）
  */
 export function getManagers(params?: { page?: number; page_size?: number }) {
   // 不传 page_size：/users/options 默认一次拉取全部经理（page_size=2000）
   // 后端已读请求参数并带上限保护；此处若透传 page_size=100 反而拿不全经理下拉
-  return api.get('/users/options', { params })
+  return api.get<ManagerOptionsResponse>('/users/options', { params })
 }
 
 /** 个人信息数据类型 */

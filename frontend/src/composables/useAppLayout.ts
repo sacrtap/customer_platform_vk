@@ -73,8 +73,7 @@ export function useAppLayout() {
 
   /**
    * 路径对应的可折叠父级 key，供高亮与自动展开共用。
-   * 按 NAV_SECTIONS 声明顺序匹配：结算单日志挂在 /system 路由下，
-   * 但它在 billing 的 children 中、且 billing 声明在系统管理之前，故先命中 billing。
+   * 按 NAV_SECTIONS 声明顺序匹配，先命中的父级生效。
    */
   const submenuForPath = (path: string): string | null => {
     for (const section of NAV_SECTIONS) {

@@ -194,7 +194,7 @@ const cooperationStatuses = ref<CooperationStatus[]>([])
 onMounted(async () => {
   try {
     const res = await getCooperationStatusesList()
-    cooperationStatuses.value = res.data?.data || res.data || []
+    cooperationStatuses.value = res.data
   } catch {
     // ignore
   }

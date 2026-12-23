@@ -67,6 +67,42 @@ export function getCustomers(params?: {
 }
 ```
 
+### 响应解包契约（单层）
+
+[来源: 2026-12-23 — 「结算单日志」页进页即 TypeError]
+
+响应拦截器已 `return response.data`，业务代码拿到的就是 `{ code, message, data }`。
+业务层只读**一层**：`res.data.list`，**禁止** `res.data.data.*`（多解一层得到 `undefined`，访问属性即 TypeError）。
+
+```typescript
+const res = await getInvoiceDetailLogs({ page: 1 })
+rows.value = res.data?.list || []   // ✅
+// rows.value = res.data.data.list  // ❌ Cannot read properties of undefined (reading 'list')
+```
+
+排查特征：页面一进入就弹错误、接口 200、控制台 `Cannot read properties of undefined (reading 'xxx')`——先数 `.data` 层数，并对照同一 API 已有调用点。
+
+### API 函数必须声明单层泛型返回类型
+
+[来源: 2026-12-23 — 字典接口（industryTypes/erpSystems/cooperationStatuses/managers）泛型写成 `{ data: X[] }`，导致每个消费者都写 `res.data?.data || res.data` 双兼容兜底]
+
+```typescript
+// ✅ 运行时 res.data 就是后端 data 字段（列表接口）
+export function getErpSystemsList() {
+  return api.get<ErpSystem[]>('/erp-systems')
+}
+
+// ❌ 多声明一层，类型系统反过来为双解包背书
+export function getErpSystemsList() {
+  return api.get<{ data: ErpSystem[] }>('/erp-systems')
+}
+```
+
+- 列表接口泛型是数组元素类型（`IndustryType[]`）；分页接口是 `{ list, total, page?, page_size? }`。
+- 禁止 `res.data?.data || res.data || []` 双结构兜底：它把契约错误变成静默兼容；泛型收紧后这类写法直接编译失败。
+- 消费点直接读 `res.data`（列表）或 `res.data.list`（分页）；下拉 managers 统一 `res.data?.list || []`。
+- 新增 API 函数一律带泛型；未带泛型的函数返回 `any`，是双解包复发的温床。
+
 ---
 
 ## Error Handling
@@ -222,6 +258,27 @@ git add .trellis/ && git commit -m "chore(trellis): 归档任务 ..."
   对照验证时检查新页面占比是否满足 `active_customers <= total_customers` 且 ≤100%。
 
 ---
+
+## 路由：catch-all 404 与页面删除清单
+
+[来源: 2026-12-23 — 删除「结算单日志」页后旧 URL 渲染空白]
+
+**What**: 路由表必须有全局 catch-all，且挂在 `Layout` 的 children **末尾**：
+
+```typescript
+{ path: ':pathMatch(.*)*', name: 'NotFound', component: () => import('@/views/NotFound.vue') }
+```
+
+**Why**: 没有 catch-all 时任何未注册 URL（含已删除页面的旧链接）渲染空白布局，用户无任何反馈；
+挂到某个子分组（如 `system`）的 children 里只会匹配该前缀，其余路径依旧空白。
+
+删除一个页面时同步清理（缺一即残留）：
+
+- [ ] 视图 `.vue` 文件
+- [ ] `router/index.ts` 路由对象
+- [ ] `constants/navigation.ts` 菜单项（AppSidebar / GlobalSearch 共用，自动消失）
+- [ ] `constants/__tests__/navigation.test.ts` 中钉死该菜单的断言与子项数
+- [ ] 旧 URL 由 catch-all 兜底为 404（无需重定向，除非要求保留书签）
 
 ## Dev Commands
 

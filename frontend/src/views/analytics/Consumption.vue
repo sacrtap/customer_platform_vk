@@ -976,7 +976,7 @@ watch(deviceDistribution, () => {
 const loadIndustryTypesData = async () => {
   try {
     const res = await getIndustryTypes()
-    industryTypes.value = (res.data?.data || res.data || []) as IndustryType[]
+    industryTypes.value = res.data
   } catch (error) {
     console.error('加载行业类型失败:', error)
   }
@@ -985,10 +985,7 @@ const loadIndustryTypesData = async () => {
 const loadManagersData = async () => {
   try {
     const res = await getManagers()
-    managers.value = (res.data?.list || res.data || []) as Array<{
-      id: number
-      real_name: string | null
-    }>
+    managers.value = res.data?.list || []
   } catch (error) {
     console.error('加载运营经理失败:', error)
   }
@@ -997,7 +994,7 @@ const loadManagersData = async () => {
 const loadErpSystemsData = async () => {
   try {
     const res = await getErpSystemsList()
-    erpSystems.value = (res.data?.data || res.data || []) as ErpSystem[]
+    erpSystems.value = res.data
   } catch (error) {
     console.error('加载 ERP 系统失败:', error)
   }

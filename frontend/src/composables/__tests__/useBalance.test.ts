@@ -16,15 +16,15 @@ vi.mock('@/api/customers', () => ({
 }))
 
 vi.mock('@/api/erpSystems', () => ({
-  getErpSystemsList: vi.fn(() => Promise.resolve({ data: { data: [] } })),
+  getErpSystemsList: vi.fn(() => Promise.resolve({ data: [] })),
 }))
 
 vi.mock('@/api/cooperationStatuses', () => ({
-  getCooperationStatusesList: vi.fn(() => Promise.resolve({ data: { data: [] } })),
+  getCooperationStatusesList: vi.fn(() => Promise.resolve({ data: [] })),
 }))
 
 vi.mock('@/api/users', () => ({
-  getManagers: vi.fn(() => Promise.resolve({ data: [] })),
+  getManagers: vi.fn(() => Promise.resolve({ data: { list: [], total: 0 } })),
 }))
 
 vi.mock('@arco-design/web-vue', () => ({

@@ -45,11 +45,6 @@ describe('NAV_SECTIONS', () => {
     // key 重复会让 v-for 的 :key 冲突，也是「新增菜单没换 key」的早期信号
     expect(new Set(keys).size).toBe(keys.length)
   })
-
-  it('结算单日志挂在 /system 路由下但归属结算管理（子项声明在 billing）', () => {
-    const billing = allGroups().find((group) => group.key === 'billing')!
-    expect(billing.children.some((child) => child.to === '/system/invoice-logs')).toBe(true)
-  })
 })
 
 describe('matchesMenuItem', () => {
@@ -103,7 +98,7 @@ describe('visibleNavSections', () => {
     const billing = sections
       .flatMap((section) => section.items)
       .find((entry) => entry.key === 'billing') as NavGroup
-    expect(billing.children).toHaveLength(6)
+    expect(billing.children).toHaveLength(5)
     expect(sections).toHaveLength(4)
   })
 })

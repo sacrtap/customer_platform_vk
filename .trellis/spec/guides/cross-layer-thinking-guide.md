@@ -138,6 +138,26 @@ Rendering code may format fields, but it must not redefine the payload contract.
 
 ---
 
+### Mistake 6: 拦截器已解包的响应再解一层
+
+[来源: 2026-12-23 — 「结算单日志」页 `res.data.data.list` 进页即 TypeError]
+
+**Bad**: 前端 `api/index.ts` 响应拦截器已 `return response.data`（body = `{code, message, data}`），
+页面却写 `res.data.data.list`——多解一层得到 `undefined`，访问属性直接 TypeError。接口返回 200，
+后端日志无异常，只有用户点进页面才会暴露。
+
+**Good**: 解包责任固定在**一层**（拦截器），业务代码统一读 `res.data.<field>`；同一 API 的多个消费者
+以其中一个已验证消费者为范本（本次抽屉 `res.data?.list` 正确，独立页多解一层）。
+
+**Rule**: 「页面进入即报错 + 接口 200」先数 `.data` 层数；新增消费者时对照同 API 已有调用点，
+不要凭记忆写链式访问。功能被新组件覆盖后，旧页面不删就会留下这类无人守卫的调用点——
+删除或纳入同一数据契约。API 函数的泛型必须按运行时真实结构声明（列表 = `X[]`），
+禁止 `api.get<{ data: X[] }>` 的双层声明；消费者禁止 `res.data?.data || res.data` 双兼容兜底——
+它把契约错误静默成"能跑"，类型收紧后应直接编译失败（2026-12-23 已统一 industryTypes/erpSystems/
+cooperationStatuses/managers 五个 API 与全部消费点）。
+
+---
+
 ## 写接口字段白名单 ↔ 前端表单字段契约（静默丢弃 = 假成功）
 
 [来源: 2026-12-22 — 计费规则编辑弹窗改「客户名称」，提示更新成功但列表不变]

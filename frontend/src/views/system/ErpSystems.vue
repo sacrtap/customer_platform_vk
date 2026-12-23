@@ -183,7 +183,7 @@ const loadErpSystems = async () => {
   loading.value = true
   try {
     const res = await getErpSystemsList()
-    erpSystems.value = res.data?.data || res.data || []
+    erpSystems.value = res.data
     pagination.total = erpSystems.value.length
   } catch (error) {
     Message.error('加载 ERP 系统失败')

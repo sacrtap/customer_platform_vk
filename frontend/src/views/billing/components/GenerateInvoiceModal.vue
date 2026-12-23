@@ -354,7 +354,7 @@ const loadIndustryOptions = async () => {
   loadingIndustryOptions.value = true
   try {
     const res = await getIndustryTypesList()
-    const list: IndustryType[] = res.data?.data || res.data || []
+    const list: IndustryType[] = res.data
     industryOptions.value = list.map((item) => ({ label: item.name, value: item.id }))
     // 默认选中房产经纪/房产ERP/房产平台
     const defaults = list.filter(

@@ -26,37 +26,35 @@ if (!window.matchMedia) {
 const updateCustomerMock = vi.fn().mockResolvedValue({ data: { id: 1 } })
 const getCustomerMock = vi.fn().mockResolvedValue({
   data: {
-    data: {
-      id: 1,
-      company_id: 1001,
-      name: '测试客户',
-      email: '',
-      account_type: undefined,
-      profile: { industry_type_id: null, scale_level: undefined, consume_level: undefined },
-      price_policy: undefined,
-      settlement_type: 'prepaid',
-      settlement_cycle: undefined,
-      is_key_customer: false,
-      // 初始有运营/销售经理
-      manager_id: 5,
-      sales_manager_id: 7,
-      erp_system: undefined,
-      first_payment_date: undefined,
-      onboarding_date: undefined,
-      cooperation_status: undefined,
-      is_settlement_enabled: true,
-      require_reconciliation: false,
-      is_disabled: false,
-      notes: undefined,
-      is_real_estate: null,
-      settlement_account_id: undefined,
-      settlement_account_name: null,
-    },
+    id: 1,
+    company_id: 1001,
+    name: '测试客户',
+    email: '',
+    account_type: undefined,
+    profile: { industry_type_id: null, scale_level: undefined, consume_level: undefined },
+    price_policy: undefined,
+    settlement_type: 'prepaid',
+    settlement_cycle: undefined,
+    is_key_customer: false,
+    // 初始有运营/销售经理
+    manager_id: 5,
+    sales_manager_id: 7,
+    erp_system: undefined,
+    first_payment_date: undefined,
+    onboarding_date: undefined,
+    cooperation_status: undefined,
+    is_settlement_enabled: true,
+    require_reconciliation: false,
+    is_disabled: false,
+    notes: undefined,
+    is_real_estate: null,
+    settlement_account_id: undefined,
+    settlement_account_name: null,
   },
 })
-const getIndustryTypesMock = vi.fn().mockResolvedValue({ data: { data: [] } })
-const getCooperationStatusesListMock = vi.fn().mockResolvedValue({ data: { data: [] } })
-const getErpSystemsListMock = vi.fn().mockResolvedValue({ data: { data: [] } })
+const getIndustryTypesMock = vi.fn().mockResolvedValue({ data: [] })
+const getCooperationStatusesListMock = vi.fn().mockResolvedValue({ data: [] })
+const getErpSystemsListMock = vi.fn().mockResolvedValue({ data: [] })
 const getManagersMock = vi.fn().mockResolvedValue({ data: { list: [] } })
 
 vi.mock('@/api/customers', () => ({

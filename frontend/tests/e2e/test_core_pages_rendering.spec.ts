@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures'
+import { suppressUpgradeAnnouncement } from './test-helpers'
 
 /**
  * 核心页面渲染 E2E 测试
@@ -8,6 +9,16 @@ test.describe('核心页面渲染', () => {
   test.beforeEach(async ({ authenticatedPage }) => {
     // 每个测试前确保已登录
     await authenticatedPage.goto('/')
+  })
+
+  test('未知路由渲染 404 页 @smoke', async ({ authenticatedPage }) => {
+    const page = authenticatedPage
+    await page.goto('/no/such/deep/page')
+    await expect(page.locator('h1', { hasText: '页面不存在' })).toBeVisible()
+    // 升级公告可能在导航后再次弹出，遮住按钮
+    await suppressUpgradeAnnouncement(page)
+    await page.getByRole('button', { name: '返回首页' }).click()
+    await expect(page).toHaveURL(/\/$/)
   })
 
   test('仪表盘布局渲染', async ({ authenticatedPage }) => {
