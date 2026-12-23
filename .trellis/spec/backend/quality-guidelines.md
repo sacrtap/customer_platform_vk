@@ -434,8 +434,9 @@ run: |
   git diff --name-only "${BASE_SHA}...HEAD" | \
     codegraph affected --stdin --quiet 2>/dev/null | \
     grep '^backend/tests/integration/' | \
-    grep -v '/conftest\.py$' > affected_tests.txt
+    grep -v '/conftest\.py$' > "$GITHUB_WORKSPACE/affected_tests.txt"
   ```
+- **计算步骤与执行步骤必须用同一绝对路径**：计算步骤写完 `affected_tests.txt` 后，执行步骤先 `cd backend`，`[ -s affected_tests.txt ]` 在 backend/ 下找仓库根的相对文件必然为空 → affected 被静默跳过（日志同时出现「✅ affected 补充 N 个文件」与「ℹ️ 无 affected 补充测试，跳过」）。用 `$GITHUB_WORKSPACE/affected_tests.txt` 两端对齐；此类静默跳过只能靠 nightly 发现，代价是一整天的红灯延迟。
 - `codegraph affected` 会**原样透传**非代码文件（如 `.md`），必须前缀过滤到 `backend/tests/integration/`。
 - 不启用 `--filter`：它是**覆盖式**而非追加，容易漏掉前端 `.test.ts` / `.spec.ts` 之一；auto-detect 已正确识别本仓库两种后缀。
 - `conftest.py` 会被依赖图命中（如模型改动），pytest 直接传参无意义，必须排除。

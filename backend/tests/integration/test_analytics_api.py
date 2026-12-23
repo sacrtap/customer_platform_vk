@@ -588,8 +588,9 @@ async def test_consumption_trend_real_estate_cache_isolation(
             )
             assert response.status == 200
 
+        # cache_key 用 f-string 拼 bool，落库是 "True"/"False"；统一小写后断言
         trend_keys = [
-            call.args[2]
+            call.args[2].lower()
             for call in spy_cache.set.call_args_list
             if call.args and call.args[0] == "analytics_consumption_trend"
         ]

@@ -43,6 +43,12 @@ cache_key = f"{start_date}:{end_date}:{cid}:{account_type}:{is_real_estate}:{ind
 > 且现以 `v2:` 开头（2026-12-21 响应新增 `active_customers`/`total_customers` 后升版本，
 > 避免旧缓存缺字段）。
 
+**cache_key 里放的是 Python f-string 的 repr，不是查询参数原值**：`is_real_estate`
+解析为 `bool`，落进 key 是 `True`/`False`（大写）；缺省是 `None`。断言 key 内容的测试
+必须大小写不敏感或直接断言 `":True:"`/`":False:"`——2026-12-23 修复的 nightly 红灯
+（`test_consumption_trend_real_estate_cache_isolation`）就是按 `":true:"` 断言 bool 插值，
+且该测试只在 nightly 全量 job 执行，PR 阶段未拦住。
+
 **响应字段扩展必须升 cache_key 版本**：旧缓存命中时新字段缺失，前端只能回退 0，
 表现为「改了后端但页面数据不对」直到 TTL 过期。
 
