@@ -202,9 +202,10 @@ jobs:
     # 同 run 内其它 job 的上传，时序竞争会导致 Artifact not found）
     needs: [changes, backend-tests]
     if: needs.changes.outputs.backend == 'true'
-    # CI runner 上 Postgres/Redis 均为容器，单个集成测试约 8s（本地约 1s），
-    # 全量 integration 实测需 30min+，20min 上限会误杀
-    timeout-minutes: 45
+    # CI runner 上 Postgres/Redis 均为容器，单个集成测试约 8-10s（本地约 1s），
+    # affected 补充最多 ~360 用例：-n 4 并行约 15-20min，串行会撞 45min 上限（2026-12-28
+    # PR #172 因 cache/base.py 改动命中 14 个 affected 文件、360 用例被 45min 超时取消）。
+    timeout-minutes: 60
     # 时区对齐生产（CST）：DB 墙钟时间、cron 触发时刻、统计窗口均按 CST 语义
     env:
       TZ: Asia/Shanghai
@@ -276,10 +277,13 @@ jobs:
         run: |
           cd backend
           python -m alembic upgrade head
-          # smoke 用 -n 1（单 worker=gw0），需为其建 worker 库
-          psql -h localhost -U test_user -d test_db -c "CREATE DATABASE test_db_gw0;" || true
-          DATABASE_URL="postgresql+asyncpg://test_user:test_password@localhost:5432/test_db_gw0" \
-            python -m alembic upgrade head
+          # 为 xdist 并行 worker 预建独立数据库（gw0-gw3）：
+          # smoke 用 -n 1（仅 gw0）；affected 补充用 -n 4，每个 worker 独立库避免 TRUNCATE 竞态
+          for i in 0 1 2 3; do
+            psql -h localhost -U test_user -d test_db -c "CREATE DATABASE test_db_gw$i;" || true
+            DATABASE_URL="postgresql+asyncpg://test_user:test_password@localhost:5432/test_db_gw$i" \
+              python -m alembic upgrade head
+          done
 
       # 防止「改了 ORM 模型但没写迁移」（2026-10-13 balance_warning_level 事故：
       # 模型有列、运行库没有 → 所有 select(该实体) 500，而单测全绿、集成/e2e 因
@@ -374,7 +378,9 @@ jobs:
             # affected 输出为仓库根相对路径（backend/...），cd backend 后需去前缀，
             # 保证 pytest 加载 backend/pytest.ini（markers 等配置）
             mapfile -t affected_files < <(sed 's|^backend/||' "$GITHUB_WORKSPACE/affected_tests.txt")
-            pytest "${affected_files[@]}" -n 1 --timeout=120 --junitxml=junit-affected.xml
+            # 每个 worker 使用独立库 test_db_gw0..3（见上方 Run database migrations），
+            # 与 backend-integration-full 一致；固定 -n 4 与预建库数量对应
+            pytest "${affected_files[@]}" -n 4 --timeout=120 --junitxml=junit-affected.xml
           else
             echo "ℹ️ 无 affected 补充测试，跳过"
           fi
