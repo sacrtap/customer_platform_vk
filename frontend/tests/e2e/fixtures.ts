@@ -1,5 +1,5 @@
 import { test as base, expect, type Page } from '@playwright/test'
-import { suppressUpgradeAnnouncement } from './test-helpers'
+import { suppressUpgradeAnnouncement, stubSystemUpdates } from './test-helpers'
 
 /**
  * Playwright 测试夹具
@@ -29,6 +29,8 @@ export const test = base.extend<{
 
     if (!hasToken) {
       // 回退路径：storageState 缺失或失效时执行完整登录
+      // 先拦截公告接口：登录后 Dashboard 挂载即请求，写已读键的时序在 CI 上会输给接口返回
+      await stubSystemUpdates(page)
       await page.goto('/login', { waitUntil: 'domcontentloaded', timeout: 30000 })
       await page.waitForSelector('input[field="username"], input[type="text"]')
       // Arco Design 输入框使用 field 属性而不是 name

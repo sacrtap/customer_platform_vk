@@ -296,6 +296,8 @@ export async function uiLogin(page: Page): Promise<void> {
 
   if (!hasToken) {
     // 回退路径：storageState 缺失或失效时执行完整登录（保持原有「确保已登录」语义）
+    // 先拦截公告接口：登录后 Dashboard 挂载即请求，写已读键的时序在 CI 上会输给接口返回
+    await stubSystemUpdates(page)
     await page.goto('/login', { waitUntil: 'domcontentloaded', timeout: 30000 })
     await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
     await page.fill('input[field="username"], input[type="text"]', TEST_CONFIG.adminUsername)
@@ -351,6 +353,25 @@ export async function suppressUpgradeAnnouncement(page: Page): Promise<void> {
     // 9999 年：任何真实部署时间词法上都小于它
     localStorage.setItem(`upgrade_announcement_last_read_${uid}`, '9999-12-31T23:59:59Z')
   })
+}
+
+/**
+ * 拦截系统升级公告接口返回空列表 —— 从源头阻止公告弹窗。
+ *
+ * 必须在页面导航前调用（`page.route` 只对后续请求生效）。用于「空 storageState
+ * 自行登录」的测试：登录后 Dashboard 挂载才请求 `/system/updates`，而
+ * `suppressUpgradeAnnouncement` 写已读键在 `waitForURL` 之后；CI 上接口返回快于
+ * 写键时弹窗已弹出，全屏遮罩拦截后续点击（2026-12-28 nightly `test_responsive`
+ * 6 例 `locator.click` 超时）。route 拦截无时序竞态，作为主防线。
+ */
+export async function stubSystemUpdates(page: Page): Promise<void> {
+  await page.route('**/api/v1/system/updates', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 0, message: 'success', data: { updates: [] } }),
+    })
+  )
 }
 
 /** 等待 Arco Design 消息提示出现并验证 */
