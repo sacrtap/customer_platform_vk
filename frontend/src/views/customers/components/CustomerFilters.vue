@@ -326,9 +326,9 @@ const clearKpiBadge = () => emit('clear-kpi')
 
 .btn.primary {
   padding: 9px 12px;
-  border: 1px solid var(--primary);
+  border: 1px solid #1d4ed8;
   border-radius: 12px;
-  background: var(--primary);
+  background: linear-gradient(135deg, #1d4ed8, #2563eb);
   color: white;
   font-weight: 700;
   cursor: pointer;
@@ -337,9 +337,13 @@ const clearKpiBadge = () => emit('clear-kpi')
     border-color 0.2s,
     color 0.2s;
   white-space: nowrap;
+  box-shadow: 0 8px 20px rgba(29, 78, 216, 0.25);
 }
 .btn.primary:hover {
-  background: #1e40af;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  border-color: #2563eb;
+  transform: translateY(-1px);
+  box-shadow: 0 12px 28px rgba(29, 78, 216, 0.35);
 }
 
 .btn-more {

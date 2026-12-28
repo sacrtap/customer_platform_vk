@@ -3,7 +3,7 @@
     <!-- PageHeader -->
     <PageHeader eyebrow="Home" title="运营工作台" :subtitle="pageSubtitle">
       <template #actions>
-        <a-button type="primary" :loading="loading" @click="refreshData">刷新数据</a-button>
+        <a-button :loading="loading" @click="refreshData">刷新数据</a-button>
       </template>
     </PageHeader>
 
@@ -23,7 +23,7 @@
             {{ stats.abnormalTaskCount }} 个异常
           </span>
         </span>
-        <a-button size="mini" @click="$router.push('/system/sync-logs')">查看日志</a-button>
+        <button class="btn-mini" @click="$router.push('/system/sync-logs')">查看日志</button>
       </template>
     </SyncStatusBar>
 
@@ -160,7 +160,7 @@
                 <td>{{ customer.manager }}</td>
                 <td>
                   <a-dropdown @select="(val: string) => handleAction(val, customer)">
-                    <a-button size="mini">操作 ▾</a-button>
+                    <button class="btn-mini">操作 ▾</button>
                     <template #content>
                       <a-doption value="detail">查看详情</a-doption>
                       <a-doption value="recharge">提醒充值</a-doption>
@@ -573,6 +573,26 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+/* 小操作按钮：与全站表格/状态条紧凑按钮一致（prototype 小表格内操作） */
+.btn-mini {
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 4px 10px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    color 0.2s;
+}
+.btn-mini:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
 /* hero 两卡片按 1.35fr/0.65fr 分配：允许轨道收缩，
    避免 echarts canvas 固定宽度撑破 fr 比例（第二列被压缩） */
 .hero > * {

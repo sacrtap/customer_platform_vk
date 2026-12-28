@@ -636,15 +636,16 @@ const getPackageConsumedTooltip = (record: Balance): string => {
   color: var(--muted);
 }
 
-/* 按钮 */
+/* 按钮（表格操作列紧凑小按钮，对齐全站表格内操作规范） */
 .btn {
   border: 1px solid var(--line);
   background: white;
   color: var(--ink);
-  border-radius: 12px;
-  padding: 9px 12px;
+  border-radius: 8px;
+  padding: 4px 10px;
   cursor: pointer;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   transition:
     background 0.2s,
     border-color 0.2s,
