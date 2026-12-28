@@ -4,10 +4,11 @@
       <a-table
         :columns="invoiceColumns"
         :data="invoices"
+        :loading="invoicesLoading"
         :pagination="pagination"
         row-key="id"
-        @page-change="onPageChange"
-        @page-size-change="onPageSizeChange"
+        @page-change="emit('pageChange', $event)"
+        @page-size-change="emit('pageSizeChange', $event)"
       >
         <template #status="{ record }">
           <span :class="['tag', getStatusTagClass(record.status)]">
@@ -31,46 +32,30 @@
 
 <script setup lang="ts">
 import type { Invoice } from '@/api/billing'
-import { reactive, watch } from 'vue'
+import { computed } from 'vue'
 import { formatCurrency } from '@/utils/formatters'
 import EmptyState from '@/components/EmptyState.vue'
 import { getInvoiceStatusLabel, getInvoiceStatusColor } from '@/constants/invoiceStatus'
 
 const props = defineProps<{
   invoices: Invoice[]
+  invoicesLoading: boolean
+  invoicesPagination: { current: number; pageSize: number; total: number }
 }>()
 
 const emit = defineEmits<{
   viewInvoice: [record: Invoice]
+  pageChange: [page: number]
+  pageSizeChange: [pageSize: number]
 }>()
 
-// 分页配置
-const pagination = reactive({
-  current: 1,
-  pageSize: 20,
-  total: 0,
+// 分页配置（数据由后端分页，total 取接口返回总数）
+const pagination = computed(() => ({
+  ...props.invoicesPagination,
   showTotal: true,
   showPageSize: true,
   pageSizeOptions: [10, 20, 50],
-})
-
-// 当 invoices 变化时更新分页
-watch(
-  () => props.invoices,
-  (newInvoices) => {
-    pagination.total = newInvoices.length
-  },
-  { immediate: true }
-)
-
-const onPageChange = (page: number) => {
-  pagination.current = page
-}
-
-const onPageSizeChange = (size: number) => {
-  pagination.pageSize = size
-  pagination.current = 1
-}
+}))
 
 const getStatusTagClass = getInvoiceStatusColor
 const getStatusText = getInvoiceStatusLabel

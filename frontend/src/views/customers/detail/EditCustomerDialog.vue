@@ -40,9 +40,9 @@
               </a-form-item>
               <a-form-item field="account_type" label="账号类型">
                 <a-select v-model="editForm.account_type" placeholder="请选择" allow-clear>
-                  <a-option value="正式账号">正式账号</a-option>
-                  <a-option value="客户测试账号">客户测试账号</a-option>
-                  <a-option value="内部账号">内部账号</a-option>
+                  <a-option v-for="opt in ACCOUNT_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }}
+                  </a-option>
                 </a-select>
               </a-form-item>
               <a-form-item field="industry_type_id" label="行业类型">
@@ -60,12 +60,9 @@
               </a-form-item>
               <a-form-item field="scale_level" label="规模等级">
                 <a-select v-model="editForm.scale_level" placeholder="请选择" allow-clear>
-                  <a-option value="S">S（超大型 5000人）</a-option>
-                  <a-option value="A">A（大型 2000人）</a-option>
-                  <a-option value="B">B（中大型 1000人）</a-option>
-                  <a-option value="C">C（中等规模 500人）</a-option>
-                  <a-option value="D">D（小规模 100人）</a-option>
-                  <a-option value="E">E（微型 &lt;100人）</a-option>
+                  <a-option v-for="opt in SCALE_LEVEL_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }}
+                  </a-option>
                 </a-select>
               </a-form-item>
             </div>
@@ -75,24 +72,31 @@
               <div class="section-title">结算配置</div>
               <a-form-item field="settlement_type" label="结算方式" required>
                 <a-select v-model="editForm.settlement_type" placeholder="请选择" allow-clear>
-                  <a-option value="prepaid">预付费</a-option>
-                  <a-option value="postpaid">后付费</a-option>
+                  <a-option
+                    v-for="opt in SETTLEMENT_TYPE_OPTIONS"
+                    :key="opt.value"
+                    :value="opt.value"
+                  >
+                    {{ opt.label }}
+                  </a-option>
                 </a-select>
               </a-form-item>
               <a-form-item field="settlement_cycle" label="结算周期">
                 <a-select v-model="editForm.settlement_cycle" placeholder="请选择" allow-clear>
-                  <a-option value="daily">日结</a-option>
-                  <a-option value="weekly">周结</a-option>
-                  <a-option value="monthly">月结</a-option>
-                  <a-option value="quarterly">季结</a-option>
-                  <a-option value="yearly">年结</a-option>
+                  <a-option
+                    v-for="opt in SETTLEMENT_CYCLE_OPTIONS"
+                    :key="opt.value"
+                    :value="opt.value"
+                  >
+                    {{ opt.label }}
+                  </a-option>
                 </a-select>
               </a-form-item>
               <a-form-item field="price_policy" label="价格策略">
                 <a-select v-model="editForm.price_policy" placeholder="请选择" allow-clear>
-                  <a-option value="pricing">定价</a-option>
-                  <a-option value="tiered">阶梯</a-option>
-                  <a-option value="yearly">包年</a-option>
+                  <a-option v-for="opt in PRICE_POLICY_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }}
+                  </a-option>
                 </a-select>
               </a-form-item>
               <a-form-item field="settlement_account_id" label="结算账户">
@@ -129,12 +133,13 @@
               </a-form-item>
               <a-form-item field="consume_level" label="消费等级">
                 <a-select v-model="editForm.consume_level" placeholder="请选择" allow-clear>
-                  <a-option value="C1">C1（100万以上）</a-option>
-                  <a-option value="C2">C2（50万-100万）</a-option>
-                  <a-option value="C3">C3（25万-50万）</a-option>
-                  <a-option value="C4">C4（12万-25万）</a-option>
-                  <a-option value="C5">C5（6万-12万）</a-option>
-                  <a-option value="C6">C6（6万以下）</a-option>
+                  <a-option
+                    v-for="opt in CONSUME_LEVEL_OPTIONS"
+                    :key="opt.value"
+                    :value="opt.value"
+                  >
+                    {{ opt.label }}
+                  </a-option>
                 </a-select>
               </a-form-item>
               <a-form-item field="is_settlement_enabled" label="启用结算">
@@ -242,6 +247,14 @@ import { getCooperationStatusesList } from '@/api/cooperationStatuses'
 import { getErpSystemsList } from '@/api/erpSystems'
 import { getManagers } from '@/api/users'
 import { handleError } from '@/utils/errorHandler'
+import {
+  ACCOUNT_TYPE_OPTIONS,
+  SETTLEMENT_TYPE_OPTIONS,
+  SETTLEMENT_CYCLE_OPTIONS,
+  PRICE_POLICY_OPTIONS,
+  SCALE_LEVEL_OPTIONS,
+  CONSUME_LEVEL_OPTIONS,
+} from '@/constants/customerOptions'
 
 const props = defineProps<{
   visible: boolean

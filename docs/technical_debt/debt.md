@@ -28,13 +28,19 @@
   - `imports.py` (269 行)
 - `billing/invoices.py` 仍超 1,000 行，后续迭代继续拆分
 
-**遗留问题**: 以下文件仍超 1,000 行，需后续迭代处理：
-- `backend/app/services/analytics.py` (1,497 行)
-- `backend/app/services/billing.py` (1,304 行)
-- `backend/app/routes/customers.py` (1,195 行)
-- `backend/app/routes/analytics.py` (1,152 行)
-- `backend/app/services/customers.py` (1,031 行)
-- `backend/app/routes/billing/invoices.py` (1,107 行)
+**遗留问题**: 以下文件仍超 1,000 行（2026-12-28 实测，较 2026-07-20 记录显著增长）：
+- `backend/app/services/analytics.py` (4,074 行)
+- `backend/app/routes/billing/invoices.py` (3,157 行)
+- `backend/app/services/billing.py` (3,066 行)
+- `backend/app/routes/billing/balances.py` (2,122 行)
+- `backend/app/routes/customers.py` (1,916 行)
+- `backend/app/services/crm_recharge.py` (1,910 行)
+- `backend/app/routes/analytics.py` (1,781 行)
+- `backend/app/services/customers.py` (1,630 行)
+- `backend/app/routes/billing/vr_settlements.py` (1,082 行)
+- `backend/app/routes/users.py` (1,008 行)
+
+共 10 个文件（原记录 6 个）
 
 ---
 ---
@@ -46,7 +52,13 @@
 - 从 `PricingRules.vue`（1,238 行）提取 `PricingRuleModal.vue` 组件，主文件降至 794 行
 - 不再有不超 1,000 行的文件
 
-**遗留问题**: 仍有多个文件在 500-1000 行区间，需后续迭代继续拆分。
+**遗留问题**（2026-12-28 实测）：仍有 4 个文件超 1,000 行（原「不再有不超 1,000 行」已不成立）：
+- `frontend/src/views/analytics/Consumption.vue` (1,483 行)
+- `frontend/src/views/crm-recharge/Index.vue` (1,311 行)
+- `frontend/src/views/analytics/Forecast.vue` (1,291 行)
+- `frontend/src/views/billing/Invoices.vue` (1,140 行)
+
+另有多个文件在 500-1000 行区间，需后续迭代继续拆分。
 
 ---
 ---
@@ -391,7 +403,8 @@
 | 🔴 高 | 0 | — |
 | 🟡 中 | 0 | — |
 | 🟢 低 | 0 | — |
-| ✅ 已解决 | 21 | TD-001(部分), TD-002(部分), TD-003 ~ TD-021 |
+| ✅ 已解决 | 19 | TD-003 ~ TD-021 |
+| 🟡 部分缓解（遗留待办） | 2 | TD-001（后端 10 文件 >1000 行）、TD-002（前端 4 文件 >1000 行） |
 | **合计** | **21** | — |
 
 ---
@@ -400,6 +413,7 @@
 
 | 日期 | 变更内容 | 操作人 |
 |------|---------|--------|
+| 2026-12-28 | **全量核实与低风险批修复**：① 更新 TD-001 后端 10 文件 / TD-002 前端 4 文件实测行数与汇总表（部分缓解 2 / 已解决 19）；② 删除失效的 `priority-report.md`（2026-07-05 仍列已解决项）；③ 客户管理 OPT 与 DF-14 残留修复（KPI 默认走缓存、30 天消耗缓存主动失效、结算单后端分页、EditCustomerDialog/BatchLevelModal 引用共享常量、`SETTLEMENT_*_MAP` 接入展示层、注释笔误）；④ 回写 OPT/DF/BIL 核实状态到对应文档。 | AI 核实 |
 | 2026-09-21 | **E2E 提速验证结果（本地 chromium，排除视觉回归，3 workers）**：基线 8.9 分钟 / 209 passed / 36 failed → 优化后 **6.4 分钟 / 243 passed / 0 failed**（平均用例 5.07s → 4.37s，**总时长 -28%**）。基线那 36 个失败经查**全部是本次改造过程中引入的**（初版用 `page.url().includes('/login')` 判断登录态，而 `goto('/')` 的重定向是异步的，导致误判「已登录」跳过登录；另发现 `browser.newContext()` 也会继承 `use.storageState`，`test_responsive` 的独立 context 需显式清空；以及新快速路径缺少应用外壳就绪等待，导致 `test_accessibility` K05/K06 失败）—— 三处均已修正并单独复验。 | better-harness fix |
 | 2026-09-21 | **E2E 提速与触发优化**：① `e2e-full.yml` 改 `cancel-in-progress: false`（手动连点不再取消前一次、浪费已耗时间）、`timeout-minutes` 30→35（历史有 26m11s 运行）、新增每周定时触发（周一 03:00 北京时间，可注释关闭）、修正 `notify` 中过时用例数（注释原写 Smoke ~68／Extended ~229，实测为 **Smoke 43／chromium 总计 286**）；② **登录态复用**：新增 `tests/e2e/global-setup.ts` 全局登录一次并写入 `storageState`，由 `playwright.config.ts` 的 `globalSetup` + `use.storageState` 注入；`uiLogin`、`authenticatedPage` fixture 及 6 个文件的手写登录块改为「按 `localStorage` 的 token 判断，已登录则跳过」（**注意不能用 URL 判断**：`goto('/')` 的重定向是异步的，会误判为已登录而跳过登录）；需「未登录」状态的测试（`test_login_flow`、视觉回归 A01 登录页截图）显式清空登录态；`.auth/` 已加入 `.gitignore`（含 JWT，禁入库）。 | better-harness fix |
 | 2026-09-21 | **workflow 触发与成本优化**：① **移除 `opencode.yml`**（GitHub 侧长期为 `state: deleted`、运行 0 次——曾因 `d9b7632` 从版本控制移除 `.github/` 被标记删除，后续加回未恢复注册，触发器从未生效）；② `pr-checks.yml` 新增 `changes` job（`dorny/paths-filter`）实现**路径过滤**，纯文档 PR 跳过 backend/frontend 重活，门禁判定改为「`changes` 必须 success、其余允许 skipped」，并把 `ready_for_review` 纳入触发类型；③ 补齐**全部 9 个 job** 的 `timeout-minutes`（此前 3 个用默认 360 分钟）；④ `ci.yml` 去重精简为「main 可构建 + 应用可导入」冒烟守护（lint/类型/单测/集成/E2E 均由 PR 门禁覆盖，消除与 PR 门禁的完全重叠）；⑤ `deploy.yml` 增加按环境的 `concurrency`（`cancel-in-progress: false`，避免并发部署交叠）。 | better-harness fix |

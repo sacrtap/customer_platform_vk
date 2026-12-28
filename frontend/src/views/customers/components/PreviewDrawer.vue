@@ -147,6 +147,7 @@
 <script setup lang="ts">
 import type { CooperationStatus, Customer, ErpSystem } from '@/types'
 import { formatCurrency, formatDate as formatDateOnly, formatDateTime } from '@/utils/formatters'
+import { SETTLEMENT_CYCLE_MAP, SETTLEMENT_TYPE_MAP } from '@/constants/customerOptions'
 
 interface ManagerOption {
   id: number
@@ -196,21 +197,11 @@ const managerName = (id: number | null | undefined) => {
   return manager?.real_name || `#${id}`
 }
 
-const settlementTypeText = (type: string | null | undefined) => {
-  const map: Record<string, string> = { prepaid: '预付费', postpaid: '后付费' }
-  return (type && map[type]) || text(type)
-}
+const settlementTypeText = (type: string | null | undefined) =>
+  (type && SETTLEMENT_TYPE_MAP[type]) || text(type)
 
-const settlementCycleText = (cycle: string | null | undefined) => {
-  const map: Record<string, string> = {
-    daily: '日结',
-    weekly: '周结',
-    monthly: '月结',
-    quarterly: '季结',
-    yearly: '年结',
-  }
-  return (cycle && map[cycle]) || text(cycle)
-}
+const settlementCycleText = (cycle: string | null | undefined) =>
+  (cycle && SETTLEMENT_CYCLE_MAP[cycle]) || text(cycle)
 
 const cooperationStatusText = (status: string | null | undefined) => {
   if (!status) return '-'

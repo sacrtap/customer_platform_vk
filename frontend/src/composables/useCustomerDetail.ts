@@ -67,6 +67,8 @@ export function useCustomerDetail() {
 
   // ---- 结算单 ----
   const invoices = ref<Invoice[]>([])
+  const invoicesLoading = ref(false)
+  const invoicesPagination = ref({ current: 1, pageSize: 20, total: 0 })
 
   // ---- 用量 ----
   const usageData = ref<DailyUsage[]>([])
@@ -160,12 +162,19 @@ export function useCustomerDetail() {
         getCustomer(customerId.value),
         getProfile(customerId.value).catch(() => null),
         getCustomerBalance(customerId.value).catch(() => null),
-        getInvoices({ customer_id: customerId.value, page_size: 100 }).catch(() => null),
+        getInvoices({
+          customer_id: customerId.value,
+          page: 1,
+          page_size: invoicesPagination.value.pageSize,
+        }).catch(() => null),
       ])
       customer.value = customerRes.data
       profile.value = profileRes?.data || null
       balance.value = balanceRes?.data
-      invoices.value = invoicesRes?.data?.list || []
+      const invoicesData = invoicesRes?.data
+      invoices.value = invoicesData?.list || []
+      invoicesPagination.value.current = 1
+      invoicesPagination.value.total = invoicesData?.total ?? invoices.value.length
     } catch (error) {
       console.error('[loadDetail] API error:', error)
       Message.error('加载客户数据失败')
@@ -210,13 +219,25 @@ export function useCustomerDetail() {
     }
   }
 
-  const loadInvoices = async () => {
+  const loadInvoices = async (page?: number, pageSize?: number) => {
+    invoicesLoading.value = true
     try {
-      const res = await getInvoices({ customer_id: customerId.value, page_size: 100 })
+      const currentPage = page || 1
+      const size = pageSize || invoicesPagination.value.pageSize
+      const res = await getInvoices({
+        customer_id: customerId.value,
+        page: currentPage,
+        page_size: size,
+      })
       invoices.value = res.data?.list || []
+      invoicesPagination.value.current = currentPage
+      invoicesPagination.value.pageSize = size
+      invoicesPagination.value.total = res.data?.total ?? invoices.value.length
     } catch (error) {
       Message.error('加载结算单失败')
       console.error('加载结算单失败:', error)
+    } finally {
+      invoicesLoading.value = false
     }
   }
 
@@ -396,6 +417,8 @@ export function useCustomerDetail() {
 
     // 结算单
     invoices,
+    invoicesLoading,
+    invoicesPagination,
     loadInvoices,
 
     // 用量

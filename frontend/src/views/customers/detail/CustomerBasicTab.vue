@@ -176,6 +176,7 @@ import { computed, ref, onMounted } from 'vue'
 import type { Customer, Tag, User, CooperationStatus } from '@/types'
 import { formatDateTime } from '@/utils/formatters'
 import { getCooperationStatusesList } from '@/api/cooperationStatuses'
+import { SETTLEMENT_CYCLE_MAP } from '@/constants/customerOptions'
 
 const props = defineProps<{
   customer: Customer
@@ -229,14 +230,7 @@ const cooperationStatusText = computed(() => {
 // 结算周期展示映射
 const settlementCycleText = computed(() => {
   const cycle = props.customer.settlement_cycle
-  const map: Record<string, string> = {
-    daily: '日结',
-    weekly: '周结',
-    monthly: '月结',
-    quarterly: '季结',
-    yearly: '年结',
-  }
-  return map[cycle || ''] || cycle || '-'
+  return (cycle && SETTLEMENT_CYCLE_MAP[cycle]) || cycle || '-'
 })
 
 // 商务经理名称（从 managers 列表中查找）

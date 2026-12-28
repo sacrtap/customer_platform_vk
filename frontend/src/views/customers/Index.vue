@@ -249,8 +249,8 @@ const kpiData = reactive({
   myCustomers: 0,
 })
 
-// 动态加载 KPI 统计数据（单次聚合请求）
-const loadKpiData = async () => {
+// 动态加载 KPI 统计数据（单次聚合请求；默认走 60s 缓存，forceRefresh 仅用于数据刷新/写操作后）
+const loadKpiData = async (forceRefresh = false) => {
   try {
     const params: {
       account_type: string
@@ -260,7 +260,7 @@ const loadKpiData = async () => {
     } = {
       account_type: '正式账号',
       mine: 'true',
-      force_refresh: true,
+      force_refresh: forceRefresh,
     }
     if (DEFAULT_INDUSTRY) params.industry = DEFAULT_INDUSTRY
     const res = await getKpiStats(params)
@@ -405,7 +405,7 @@ const handleBatchLevelConfirm = async (data: { scale_level: string; consume_leve
     }
     batchLevelVisible.value = false
     handleSearch()
-    loadKpiData()
+    loadKpiData(true)
   } catch (error: unknown) {
     handleError(error, '批量设置等级失败')
   } finally {
@@ -446,7 +446,7 @@ const handleAssignManagerConfirm = async (managerId: number) => {
     }
     assignManagerVisible.value = false
     handleSearch()
-    loadKpiData()
+    loadKpiData(true)
   } catch (error: unknown) {
     handleError(error, '分配负责人失败')
   } finally {
@@ -463,7 +463,7 @@ const handleBatchAddTags = async (tagIds: number[]) => {
     })
     tagModalVisible.value = false
     handleSearch()
-    loadKpiData()
+    loadKpiData(true)
   } finally {
     batchLoading.value = false
   }
@@ -472,7 +472,7 @@ const handleBatchAddTags = async (tagIds: number[]) => {
 // 数据刷新：强制跳过缓存重新加载列表 + KPI
 const handleDataRefresh = async () => {
   await handleRefresh()
-  loadKpiData()
+  loadKpiData(true)
 }
 
 // 页面挂载时加载 KPI 数据

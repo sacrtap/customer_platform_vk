@@ -55,7 +55,14 @@
             />
           </a-tab-pane>
           <a-tab-pane key="invoices" title="结算单">
-            <CustomerInvoicesTab :invoices="invoices" @view-invoice="viewInvoice" />
+            <CustomerInvoicesTab
+              :invoices="invoices"
+              :invoices-loading="invoicesLoading"
+              :invoices-pagination="invoicesPagination"
+              @page-change="loadInvoices"
+              @page-size-change="onInvoicesPageSizeChange"
+              @view-invoice="viewInvoice"
+            />
           </a-tab-pane>
           <a-tab-pane key="usage" title="用量分析">
             <CustomerUsageTab
@@ -119,6 +126,9 @@ const {
   profile,
   profileLoading,
   invoices,
+  invoicesLoading,
+  invoicesPagination,
+  loadInvoices,
   usageData,
   usageLoading,
   usagePagination,
@@ -153,6 +163,11 @@ const {
 // 编辑保存后刷新详情
 const onEditSaved = () => {
   loadDetail()
+}
+
+// 结算单分页：切换每页条数时回到第一页
+const onInvoicesPageSizeChange = (pageSize: number) => {
+  loadInvoices(1, pageSize)
 }
 </script>
 
