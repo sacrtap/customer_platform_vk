@@ -1,5 +1,9 @@
 import { test, expect } from './fixtures'
-import { suppressUpgradeAnnouncement, GLOBAL_SEARCH_SELECTORS } from './test-helpers'
+import {
+  suppressUpgradeAnnouncement,
+  stubSystemUpdates,
+  GLOBAL_SEARCH_SELECTORS,
+} from './test-helpers'
 
 /**
  * 响应式断点测试
@@ -16,6 +20,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 1100, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       // 登录
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
@@ -45,6 +50,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 1100, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -76,6 +82,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 1100, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -106,6 +113,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 1100, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -137,6 +145,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 1100, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -169,6 +178,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 1100, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -197,6 +207,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 1100, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -235,6 +246,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 1100, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -266,6 +278,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 1100, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -305,6 +318,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 1100, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -344,6 +358,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 960, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -374,6 +389,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 960, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -392,6 +408,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 960, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -423,6 +440,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 640, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -444,6 +462,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 640, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -473,6 +492,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 640, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -506,6 +526,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 640, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })
@@ -538,6 +559,7 @@ test.describe('响应式断点测试', () => {
         viewport: { width: 640, height: 800 },
       })
       const page = await context.newPage()
+      await stubSystemUpdates(page)
 
       await page.goto('/login', { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('input[field="username"], input[type="text"]', { timeout: 10000 })

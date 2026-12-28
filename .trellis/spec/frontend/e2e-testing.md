@@ -70,12 +70,41 @@ Arco `a-modal`（`UpgradeAnnouncementModal` 等）通过 Teleport 挂到 `docume
 
 ---
 
-## 抑制全屏遮罩弹窗：预写已读键，而非等弹窗再关
+## 抑制全屏遮罩弹窗：route 拦截为主，预写已读键为辅
 
-### 方案
+> **基线问题**（2026-12-28 nightly Full E2E）：`test_responsive.spec.ts` 6 例
+> （J03/J06/J15/J16/J17/J18）`locator.click` 60s 超时，日志显示
+> `arco-modal-wrapper ... intercepts pointer events`。根因是仅靠
+> `suppressUpgradeAnnouncement` 写已读键的**时序竞态**：登录后 Dashboard 挂载即请求
+> `/api/v1/system/updates`，CI/本地后端 + Redis 缓存命中时几毫秒返回，早于
+> `waitForURL` 之后的 `page.evaluate` 写键，弹窗已经弹出。
+> **预期改进**：自行登录的空 storageState 用例一律在导航前 `stubSystemUpdates(page)`
+> 拦截公告接口（无时序竞态）；预写键仅作为 storageState 场景的辅助。
 
-在登录后、导航到目标页**之后**立即预写公告的「已读」localStorage 键（按组件的
-「用户 × 浏览器」口径），取一个远未来的 ISO UTC 串：
+### 主防线：拦截公告接口返回空列表
+
+```ts
+// frontend/tests/e2e/test-helpers.ts
+export async function stubSystemUpdates(page: Page): Promise<void> {
+  await page.route('**/api/v1/system/updates', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 0, message: 'success', data: { updates: [] } }),
+    })
+  )
+}
+```
+
+- **必须在页面导航前调用**（`page.route` 只对后续请求生效）：在
+  `context.newPage()` 之后、`page.goto('/login')` 之前
+- 接口返回 `updates: []` → Dashboard 判定 `updates.length === 0` 直接返回，不弹窗
+- 不依赖任何时序，也不受后端 GitHub 请求快慢/缓存命中影响
+
+### 辅助：预写已读键
+
+在登录后立即预写公告的「已读」localStorage 键（按组件的「用户 × 浏览器」口径），
+取一个远未来的 ISO UTC 串：
 
 ```ts
 // frontend/tests/e2e/test-helpers.ts
@@ -89,36 +118,28 @@ export async function suppressUpgradeAnnouncement(page: Page): Promise<void> {
 ```
 
 `9999-12-31T23:59:59Z` 词法上必然 ≥ 任何真实部署时间，使组件的
-`latest > lastRead` 判定为 false → 不弹。
+`latest > lastRead` 判定为 false → 不弹。复用 `global-setup.ts` storageState 的
+用例依赖其预写的键即可。
 
-### 时序（成败关键）
-
-`suppressUpgradeAnnouncement` **必须在公告接口返回之前**写键：
-
-- 请求返回并发现 `lastRead` 为空 → 立即弹窗；弹窗出现后写键**无法关闭**当前弹窗
-  （Arco modal 的 visible 由组件状态控制，不监听 localStorage 变化）
-- 正确顺序：`waitForURL('/')`（导航达成）→ `suppressUpgradeAnnouncement(page)`
-  → `waitForLoadState('networkidle')`
-- `waitForURL` 达成时 Dashboard 已 `onMounted` 且已发起出站请求（GitHub 匿名请求
-  可达数秒），此时立即写键仍赶在请求返回之前
-- **切勿**放在 `waitForLoadState('networkidle')` 之后：`networkidle` 本就要等
-  该请求结束才达成，此时弹窗早已弹出
+**注意**：弹窗出现后写键**无法关闭**当前弹窗（Arco modal 的 visible 由组件状态
+控制，不监听 localStorage 变化），所以预写键只有在请求返回前写才有效——这正是
+CI 上竞态失败的原因，故不能作为唯一防线。
 
 ### 何不用「等弹窗出现再点关闭」
 
-- 有时序窗口：`beforeEach` 里 `goto('/')` 后 3s 内接口常未返回，`beforeEach` 已
-  结束，漏点
+- 有时序窗口：`beforeEach` 里 `goto('/')` 后接口常未返回，`beforeEach` 已结束，漏点
 - 弹窗已出现时写键也不关闭当前弹窗（见上）
 - 慢且不可靠
 
 ---
 
-## 自建 context 的用例需自行抑制
+## 自建 context 的用例需自行拦截公告
 
 `test_responsive.spec.ts` 等用 `browser.newContext({ storageState: { cookies: [],
 origins: [] } })` 自建 context 登录，**不吃** global-setup 的 storageState，故必须
-在**每个登录点**自行调用 `suppressUpgradeAnnouncement(page)`。复用 storageState 的
-用例则从 `global-setup.ts` 预写的键直接受益，无需逐用例处理。
+在**每个登录点**的 `context.newPage()` 后立即 `await stubSystemUpdates(page)`。
+`fixtures.ts` 的 `authenticatedPage` 与 `uiLogin` 的回退登录分支也已注册该拦截；
+复用 storageState 的主路径从 `global-setup.ts` 预写的键直接受益，无需逐用例处理。
 
 ---
 
