@@ -618,12 +618,16 @@ onUnmounted(() => {
   background: #eff6ff;
 }
 .btn.primary {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: linear-gradient(135deg, #1d4ed8, #2563eb);
+  border-color: #1d4ed8;
   color: white;
+  box-shadow: 0 8px 20px rgba(29, 78, 216, 0.25);
 }
 .btn.primary:hover {
-  background: #1e40af;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  border-color: #2563eb;
+  transform: translateY(-1px);
+  box-shadow: 0 12px 28px rgba(29, 78, 216, 0.35);
 }
 .btn:disabled {
   opacity: 0.6;

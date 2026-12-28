@@ -541,8 +541,11 @@ const onPageSizeChange = (pageSize: number) => {
   gap: 4px;
 }
 .action-cell .btn {
-  padding: 4px 6px;
+  padding: 4px 10px;
   font-size: 12px;
+  font-weight: 600;
+  border-radius: 8px;
+  white-space: nowrap;
 }
 
 /* 按钮 */

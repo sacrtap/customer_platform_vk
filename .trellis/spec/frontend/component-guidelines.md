@@ -69,6 +69,25 @@ interface ImportResult {
 
 ---
 
+## 页面按钮样式统一契约（渲染值以 design.md 3.3.1 为准）
+
+> **基线问题**（2026-12-28）：运营工作台「刷新数据」用 `a-button type="primary"`（渐变主按钮），其余页面刷新按钮是白底次按钮；且全站页面按钮存在两套渲染——`a-button`（32px / `padding 0 15px` / `font-weight 400`）与手抄 `.btn`（36px / `padding 9px 12px` / `font-weight 700`），主按钮 `.btn.primary` 纯色 vs `a-button primary` 渐变；表格内自定义 `.btn` 小按钮（`4px 6px` / 12px 圆角 / 700）与 `.arco-table .arco-btn-size-small` 覆盖（`4px 10px` / 8px 圆角 / 600）也不一致。
+> **预期改进**：新增/修改页面按钮按下列值实现，改动用 `getComputedStyle` 结构化对比验证（见 skill `frontend-visual-parity-verify`）。
+
+| 场景 | 尺寸 / 字重 / 圆角 | 颜色 |
+|---|---|---|
+| 常规主按钮 | `height 36px; padding 9px 12px; font-weight 700; radius 12px` | `linear-gradient(135deg, #1d4ed8, #2563eb)` + `box-shadow 0 8px 20px rgba(29,78,216,.25)`（hover 渐变反向 + `translateY(-1px)` + `0 12px 28px`） |
+| 常规次按钮 | 同上 | 白底 + `1px solid var(--line)`，hover `#93c5fd / #eff6ff` |
+| 表格操作列小按钮 | `padding 4px 10px; font-size 12px; font-weight 600; radius 8px` | 白底（danger 红字浅红框） |
+
+- **实现首选 Arco `a-button`**：主 `type="primary"`，次默认；`arco-theme.css` 的 `.arco-btn-size-medium` 已把常规按钮统一到上表（36px / 9px 12px / 700），主按钮渐变由 `.arco-btn-primary` 全局提供
+- 历史页面的 scoped `.btn` / `.btn.primary` 必须与上表**同值**：只改 `a-button` 或只改 `.btn` 会立刻回到两套渲染
+- **语义约束**：页面级「刷新」类重复操作一律用**次按钮**（白底），不要用 `type="primary"`；主按钮只留给「新建 / 创建 / 同步」等推进动作
+- 表格内小按钮：DataTable 的 `size="small"` 由 `.arco-table .arco-btn-size-small` 全局覆盖；自定义 `.btn` 表格（`CustomerTable` / `BalanceTable` / billing 列表页操作列）须在页面内显式对齐上表，内联 `padding: 4px 10px; font-size: 12px` 不能替代（圆角与字重仍会漂移）
+- 已知未收敛项（改动前先确认是否属本任务）：`PricingRuleModal` 的 `.btn`（`6px 14px` / 6px 圆角 / 500）、`BatchToolbar` 的 `.btn`（`6px 12px` / 12px 字）、表格内 `.btn-primary-sm` 主色小按钮与「表格操作列统一白底」规范的差异
+
+---
+
 ## 按钮权限门控
 
 ```vue

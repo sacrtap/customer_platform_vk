@@ -21,6 +21,18 @@
 }
 
 /* ==========================================
+   Button — 常规尺寸对齐页面 .btn 规范
+   prototype/design.md 3.3.1：padding 9px 12px / font-weight 700 / 36px 高
+   表格内小按钮与 mini 由各自规则覆盖
+   ========================================== */
+
+.arco-btn-size-medium:not(.arco-btn-only-icon):not(.arco-btn-shape-circle) {
+  height: 36px;
+  padding: 9px 12px;
+  font-weight: 700;
+}
+
+/* ==========================================
    Primary Button — 渐变主色
    ========================================== */
 
