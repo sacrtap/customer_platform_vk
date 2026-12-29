@@ -322,8 +322,9 @@ def db_session(sync_test_engine, test_user):
         # 测试后清理业务数据（保留 auth 数据）。
         # TRUNCATE ... CASCADE 一次性截断所有业务表，比逐表 DELETE 快得多
         # （在 CI 的 Docker PostgreSQL 上，22 次 DELETE 的磁盘 I/O 是主要耗时来源）。
-        # 注意：此清理方式不支持 pytest-xdist 并行执行（会截断其他 worker 的数据），
-        # workflow 中使用 -n 1 单 worker 执行以避免竞态。
+        # 注意：同库并行会互相截断；pytest-xdist 并行时每个 worker 使用独立库
+        # （文件顶部 _WORKER_ID → {BASE_DB_NAME}_{worker}，CI 预建 test_db_gw0..3），
+        # 因此并行安全（backend-integration-full 与 affected 补充均走此模式）。
         try:
             session.execute(
                 text(

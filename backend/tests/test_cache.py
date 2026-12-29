@@ -387,8 +387,10 @@ class TestInvalidateCustomerCache:
         assert result is True
         # 验证删除了这个客户的详情缓存
         mock_redis.delete.assert_any_call("cache:customer_detail:123")
-        # 验证清除了客户列表缓存
-        mock_redis.keys.assert_called_once_with("cache:customer_list:*")
+        # 验证清除了客户列表缓存与 30 天消耗聚合缓存
+        mock_redis.keys.assert_any_call("cache:customer_list:*")
+        mock_redis.keys.assert_any_call("cache:customer_usage_30d:*")
+        assert mock_redis.keys.await_count == 2
 
     @pytest.mark.asyncio
     async def test_invalidate_customer_cache_all(
@@ -401,8 +403,10 @@ class TestInvalidateCustomerCache:
 
         assert result is True
         # 没有指定 customer_id 时，不应该调用 delete 删除详情缓存
-        # 只清除客户列表缓存
-        mock_redis.keys.assert_called_once_with("cache:customer_list:*")
+        # 只清除客户列表缓存与 30 天消耗聚合缓存
+        mock_redis.keys.assert_any_call("cache:customer_list:*")
+        mock_redis.keys.assert_any_call("cache:customer_usage_30d:*")
+        assert mock_redis.keys.await_count == 2
 
     @pytest.mark.asyncio
     async def test_invalidate_customer_cache_error_recovery(self, cache_service: CacheService):

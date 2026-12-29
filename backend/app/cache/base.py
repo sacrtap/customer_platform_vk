@@ -198,6 +198,8 @@ class CacheService:
         cleared = await self.invalidate_pattern("cache:customer_list:*")
         if cleared:
             logger.info("已清除所有客户列表缓存")
+        # 30 天消耗聚合缓存独立于列表缓存（key 为 usage30d_<ids>），必须一并清除
+        await self.invalidate_pattern("cache:customer_usage_30d:*")
         return True
 
     async def invalidate_tag_cache(self) -> bool:

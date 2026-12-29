@@ -10,20 +10,16 @@
     <a-form layout="vertical">
       <a-form-item label="设置规模等级">
         <a-select v-model="scaleLevel" placeholder="请选择等级" allow-clear>
-          <a-option value="S">S（超大型）</a-option>
-          <a-option value="A">A（大型）</a-option>
-          <a-option value="B">B（中型）</a-option>
-          <a-option value="C">C（小型）</a-option>
-          <a-option value="D">D（微型）</a-option>
+          <a-option v-for="opt in SCALE_LEVEL_OPTIONS" :key="opt.value" :value="opt.value">
+            {{ opt.label }}
+          </a-option>
         </a-select>
       </a-form-item>
       <a-form-item label="设置消费等级">
         <a-select v-model="consumeLevel" placeholder="请选择等级" allow-clear>
-          <a-option value="S">S（高价值）</a-option>
-          <a-option value="A">A（高消费）</a-option>
-          <a-option value="B">B（中消费）</a-option>
-          <a-option value="C">C（低消费）</a-option>
-          <a-option value="none">未消费</a-option>
+          <a-option v-for="opt in CONSUME_LEVEL_OPTIONS" :key="opt.value" :value="opt.value">
+            {{ opt.label }}
+          </a-option>
         </a-select>
       </a-form-item>
       <a-form-item>
@@ -35,6 +31,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import { SCALE_LEVEL_OPTIONS, CONSUME_LEVEL_OPTIONS } from '@/constants/customerOptions'
 
 const props = defineProps<{
   visible: boolean

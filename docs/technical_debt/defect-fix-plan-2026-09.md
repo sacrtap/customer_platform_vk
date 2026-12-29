@@ -313,4 +313,5 @@
 | 日期 | 变更内容 | 操作人 |
 |------|---------|--------|
 | 2026-09-11 | 初始创建，排查出 14 项功能设计缺陷 | CatPaw Agent |
-| 2026-09-11 | **全部 14 项缺陷已修复完成**。DF-01~14 全部修复，前端 lint 通过，后端 73 项单元测试通过（customer/billing/industry 模块）。预置排序测试失败（`test_allowed_sort_fields`）非本次引入。Break-Loop 分析完成，spec 已更新：`component-guidelines.md` 新增「选项一致性」章节，`cross-layer-thinking-guide.md` 新增「前后端选项一致性」检查清单。 | CatPaw Agent |
+| 2026-09-11 | **全部 14 项缺陷已修复完成**。DF-01~14 全部修复，前端 lint 通过，后端 73 项单元测试通过（customer/billing/industry 模块）。预置排序测试失败（`test_allowed_sort_fields`）非本次引入。Break-Loop 分析完成，spec 已更新：`component-guidelines.md` 新增「选项一致性」章节、`cross-layer-thinking-guide.md` 新增「前后端选项一致性」检查清单。 | CatPaw Agent |
+| 2026-12-28 | **核实与补修**：逐项对照代码核实，DF-01/03/05/06/07/08/09/10/11/12/13 已落地；**DF-14 仅部分完成**——本次补齐 `EditCustomerDialog.vue`、`BatchLevelModal.vue` 改为引用 `constants/customerOptions.ts`，并把 `SETTLEMENT_CYCLE_MAP`/`SETTLEMENT_TYPE_MAP` 接入 `CustomerBasicTab.vue`、`PreviewDrawer.vue`（消除零引用死导出）。同型残留：`BatchLevelModal.vue` 原缺 E 等级且 D 误标「微型」、消费等级值域错用 S/A/B/C/none（已随本次常量引用一并修正）；`CustomerTable`/`PreviewDrawer`/`CustomerFilters` 等仍用「销售经理」术语（结算单流程亦用「销售经理」，全站术语统一待产品决策）；`models/billing.py:109` 注释 `tier` 笔误已改 `tiered`。 | AI 核实 |

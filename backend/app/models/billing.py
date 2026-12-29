@@ -106,7 +106,7 @@ class PricingRule(BaseModel):
     )  # single/multi (前端可传 single_and_multi，后端拆分为两条)
     pricing_type: Mapped[str] = mapped_column(
         String(20), nullable=False
-    )  # fixed(定价)/tier(阶梯)/package(包年)
+    )  # fixed(定价)/tiered(阶梯)/package(包年)
     # 注意: 此字段与 Customer.price_policy (pricing/tiered/yearly) 命名不同、值域不同
     # pricing_type 描述具体计费规则的类型，price_policy 描述客户整体计费策略偏好
     unit_price: Mapped[Decimal | None] = mapped_column(DECIMAL(10, 2))
